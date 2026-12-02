@@ -155,6 +155,8 @@ model User {
   lifecycleEmails     LifecycleEmail[]
   jobPreferences      JobPreferences?
   jobMatches          JobMatch[]
+  savedJobs           SavedJob[]
+  coverLetters        CoverLetter[]
 
   @@index([createdAt])
   @@index([status])
@@ -768,6 +770,8 @@ model Job {
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
   matches         JobMatch[]
+  saves           SavedJob[]
+  coverLetters    CoverLetter[]
 
   @@unique([source, externalId])
   @@index([closedAt, postedAt])
@@ -801,6 +805,10 @@ model JobPreferences {
   embedding       Unsupported("vector(768)")?
   // When matches were last worked out.
   matchedAt       DateTime?
+  // Job alert emails (services/jobs/alerts.service.ts): off | daily | weekly.
+  // Free can only have weekly; daily needs Pro.
+  alertFrequency  String    @default("weekly")
+  alertsSentAt    DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 }
@@ -831,4 +839,39 @@ model JobMatch {
 
   @@unique([userId, jobId])
   @@index([userId, score])
+}
+
+// A job the user saved, and where their application stands (the tracker).
+model SavedJob {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId     String
+  job       Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  // saved | applied | interviewing | offer | rejected
+  status    String    @default("saved")
+  note      String?
+  // When it moved to applied (kept if it moves on to later stages).
+  appliedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([userId, jobId])
+  @@index([userId, updatedAt])
+}
+
+// A cover letter written for one job from one of the user's CVs (Pro).
+model CoverLetter {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId        String
+  job          Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  cvDocumentId String?
+  // Plain text, paragraphs separated by blank lines; the user can edit it.
+  content      String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId, jobId])
 }

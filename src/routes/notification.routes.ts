@@ -22,6 +22,8 @@ const preferencesSchema = z.object({
 const unsubscribeSchema = z.object({
   u: z.string().uuid(),
   t: z.string().min(1).max(100),
+  // Which emails: announcements (the default) or job alerts.
+  list: z.enum(["announcements", "jobs"]).optional().default("announcements"),
 });
 
 export async function notificationRoutes(app: FastifyInstance) {
@@ -107,8 +109,12 @@ export async function notificationRoutes(app: FastifyInstance) {
     if (!parsed.success || !verifyUnsubscribe(parsed.data.u, parsed.data.t)) {
       return sendError(reply, 400, "INVALID_UNSUBSCRIBE_LINK", "This unsubscribe link is invalid.");
     }
-    await prisma.user.updateMany({ where: { id: parsed.data.u }, data: { emailAnnouncementsOptOut: true } });
-    return reply.send({ data: { unsubscribed: true }, error: null });
+    if (parsed.data.list === "jobs") {
+      await prisma.jobPreferences.updateMany({ where: { userId: parsed.data.u }, data: { alertFrequency: "off" } });
+    } else {
+      await prisma.user.updateMany({ where: { id: parsed.data.u }, data: { emailAnnouncementsOptOut: true } });
+    }
+    return reply.send({ data: { unsubscribed: true, list: parsed.data.list }, error: null });
   });
 
   app.post("/api/v1/notifications/push/subscribe", { preHandler: requireAuth }, async (request, reply) => {

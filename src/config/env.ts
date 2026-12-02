@@ -129,6 +129,12 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  // Job alert emails (services/jobs/alerts.service.ts). Off by default for
+  // the same reason as ingestion: only the production server should send them.
+  JOB_ALERTS_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
   // How often each board is fetched again.
   JOBS_REFRESH_HOURS: z.coerce.number().positive().default(6),
   // Job matching's embeddings (services/ai/embeddings.ts) always use Vertex

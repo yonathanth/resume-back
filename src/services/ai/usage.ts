@@ -18,7 +18,8 @@ export type AiOperation =
   | "cv_polish"
   | "job_embedding"
   | "job_rank"
-  | "job_fit";
+  | "job_fit"
+  | "cover_letter";
 
 export type AiUsageStatus =
   | "success"

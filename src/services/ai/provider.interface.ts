@@ -84,6 +84,19 @@ export interface AIProvider {
   rankJobs(input: RankJobsInput): Promise<RankedJob[]>;
   /** How well one job fits a candidate: strengths, gaps and keywords (the job page's fit panel). */
   analyzeJobFit(input: JobFitInput): Promise<JobFitAnalysis>;
+  /** A cover letter for one job from the candidate's CV, as plain text paragraphs. */
+  writeCoverLetter(input: CoverLetterInput): Promise<string>;
+}
+
+export interface CoverLetterInput {
+  /** The candidate's CV as plain text: the only source of facts about them. */
+  cvText: string;
+  candidateName: string;
+  job: { title: string; company: string; location: string; description: string };
+  /** Optional: what the candidate wants to stress, in their words. */
+  notes?: string;
+  /** Set on a retry: what the previous draft got wrong. */
+  repairNotes?: string;
 }
 
 export interface RankJobsInput {

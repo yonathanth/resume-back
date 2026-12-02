@@ -3,6 +3,7 @@ import { buildServer } from "./app";
 import { startDeliveryRecovery } from "./services/notification.service";
 import { startLifecycleEmails } from "./services/lifecycle.service";
 import { startJobIngestion } from "./services/jobs/ingest.service";
+import { startJobAlerts } from "./services/jobs/alerts.service";
 import { checkPdfRenderer } from "./services/render.service";
 import { warmTemplateThumbs } from "./routes/template.routes";
 
@@ -29,6 +30,8 @@ async function start() {
   startLifecycleEmails();
   // Keep jobs in step with employers' boards (off until JOBS_INGEST_ENABLED=true).
   startJobIngestion();
+  // Job alert emails (off until JOB_ALERTS_ENABLED=true).
+  startJobAlerts();
 }
 
 start();

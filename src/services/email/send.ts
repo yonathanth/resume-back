@@ -9,6 +9,7 @@ export type EmailKind =
   | "announcement"
   | "subscription"
   | "lifecycle"
+  | "job_alert"
   | "test";
 
 export interface SendEmailInput extends EmailMessage {

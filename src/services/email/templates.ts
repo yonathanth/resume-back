@@ -258,3 +258,67 @@ export function downloadReminderEmail(input: {
     html: layout("Your CV is ready to download", `${paragraphs(body)}${button(input.actionUrl, "Open my CV")}`, lifecycleFooter(input.unsubscribeUrl)),
   };
 }
+
+export interface JobAlertItem {
+  title: string;
+  company: string;
+  location: string | null;
+  /** Shown as "82% match"; null when it's locked for a free user. */
+  score: number | null;
+  url: string;
+}
+
+/** New job matches since the last alert (services/jobs/alerts.service.ts). */
+export function jobAlertEmail(input: {
+  firstName: string | null;
+  jobs: JobAlertItem[];
+  /** Matches left out of the email (more on the site). */
+  moreCount: number;
+  /** Free: an upgrade line under the list. */
+  showUpgrade: boolean;
+  matchesUrl: string;
+  upgradeUrl: string;
+  settingsUrl: string;
+  unsubscribeUrl: string;
+}): RenderedEmail {
+  const count = input.jobs.length + input.moreCount;
+  const subject = count === 1 ? `1 new job that fits you: ${input.jobs[0].title}` : `${count} new jobs that fit you`;
+  const intro = `${greeting(input.firstName)}\n\nHere ${count === 1 ? "is a new job" : `are ${count} new jobs`} that match your CV and what you're looking for.`;
+  const line = (j: JobAlertItem) => `${j.title} at ${j.company}${j.location ? ` (${j.location})` : ""}${j.score != null ? `, ${j.score}% match` : ""}`;
+
+  const rows = input.jobs
+    .map(
+      (j) => `<tr><td style="padding:12px 0;border-top:1px solid #eeeeee">
+        <a href="${escapeHtml(j.url)}" style="color:#171717;font-weight:600;font-size:15px;text-decoration:none">${escapeHtml(j.title)}</a>
+        <div style="font-size:13px;color:#525252;margin-top:2px">${escapeHtml(j.company)}${j.location ? ` · ${escapeHtml(j.location)}` : ""}</div>
+        ${j.score != null ? `<div style="font-size:12px;color:#15803d;font-weight:600;margin-top:4px">${j.score}% match</div>` : ""}
+      </td></tr>`,
+    )
+    .join("");
+  const more = input.moreCount > 0 ? `<p style="font-size:14px;margin:12px 0 16px;color:#525252">And ${input.moreCount} more on your matches page.</p>` : "";
+  const upgrade = input.showUpgrade
+    ? `<p style="font-size:14px;line-height:1.5;margin:16px 0 0;color:#525252">With Pro you see the score and fit analysis for every match, get daily alerts, and a tailored CV and cover letter for each job. <a href="${escapeHtml(input.upgradeUrl)}" style="color:#171717">Upgrade to Pro</a>.</p>`
+    : "";
+  const footer = `You're getting this because job alerts are on. <a href="${escapeHtml(input.settingsUrl)}" style="color:#737373">Change how often</a> or <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#737373">turn job alerts off</a>.`;
+
+  const text = [
+    intro,
+    "",
+    ...input.jobs.map((j) => `- ${line(j)}\n  ${j.url}`),
+    input.moreCount > 0 ? `\nAnd ${input.moreCount} more: ${input.matchesUrl}` : "",
+    input.showUpgrade ? `\nUpgrade to Pro for every match's score, daily alerts and tailored applications: ${input.upgradeUrl}` : "",
+    "",
+    `Change how often: ${input.settingsUrl}`,
+    `Turn job alerts off: ${input.unsubscribeUrl}`,
+  ].join("\n");
+
+  return {
+    subject,
+    text,
+    html: layout(
+      count === 1 ? "A new job that fits you" : `${count} new jobs that fit you`,
+      `${paragraphs(intro)}<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 8px">${rows}</table>${more}${button(input.matchesUrl, "See all your matches")}${upgrade}`,
+      footer,
+    ),
+  };
+}

@@ -6,6 +6,7 @@ import { sendAiRefusal, takeAiCall } from "../middleware/ai-rate-limit.middlewar
 import { resolveAccess } from "../services/access.service";
 import type { JobFitAnalysis } from "../services/ai";
 import { EmbeddingsUnavailableError } from "../services/ai/embeddings";
+import { ALERT_FREQUENCIES } from "../services/jobs/alerts.service";
 import { loadCandidate, SENIORITY_LEVELS } from "../services/jobs/candidate";
 import {
   analyzeFit,
@@ -50,6 +51,8 @@ const preferencesSchema = z.object({
     .nullable()
     .default(null),
   cvDocumentId: z.string().uuid().nullable().default(null),
+  // Daily needs Pro; a Free user who picks it gets weekly (see alerts.service).
+  alertFrequency: z.enum(ALERT_FREQUENCIES).default("weekly"),
 });
 
 const pageSchema = z.object({
@@ -99,7 +102,7 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
     const [prefs, user, cvs, state] = await Promise.all([
       prisma.jobPreferences.findUnique({
         where: { userId },
-        select: { targetTitles: true, countries: true, workplaceTypes: true, employmentTypes: true, seniority: true, salaryMin: true, salaryCurrency: true, cvDocumentId: true },
+        select: { targetTitles: true, countries: true, workplaceTypes: true, employmentTypes: true, seniority: true, salaryMin: true, salaryCurrency: true, cvDocumentId: true, alertFrequency: true },
       }),
       prisma.user.findUnique({ where: { id: userId }, select: { professions: true, occupationTitle: true } }),
       prisma.cVDocument.findMany({
