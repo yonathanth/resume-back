@@ -2,10 +2,14 @@ import OpenAI from "openai";
 import type {
   AIGenerateInput,
   AIProvider,
+  JobFitAnalysis,
+  JobFitInput,
   JobRequirements,
   PolishCvInput,
   PolishCvResult,
   PolishSummaryInput,
+  RankedJob,
+  RankJobsInput,
   ReviewCvInput,
   ReviewTip,
   RoleMatch,
@@ -77,6 +81,21 @@ Respond with a single compact JSON object with ONLY the keys for the parts you w
 // the JSON body, which can take noticeably longer than a plain completion —
 // especially for a long resume/CV. 15s was cutting some of these off
 // mid-generation.
+const JOB_RANK_SYSTEM_PROMPT = `You are a recruiter matching one candidate to job openings. You get the CANDIDATE (target roles, level, CV) and numbered JOBS (title, company, location, an excerpt of the posting).
+Score how well each job fits the candidate from 0 to 100:
+- 85-100: they meet nearly everything and the level is right; a strong application.
+- 65-84: a good fit with a gap or two.
+- 40-64: related, but missing important requirements or at the wrong level.
+- 0-39: a different profession or far off in level.
+Judge only from what the texts say. Do not reward a job for sharing buzzwords if the actual work differs. A job clearly above or below the candidate's level scores lower.
+For each job give one short reason (at most 20 words) addressed to the candidate ("You ..."), naming the concrete overlap or the main gap.
+Respond with a single JSON object: {"jobs":[{"index":<number>,"score":<number>,"reason":"..."}]} covering every job. No other text.`;
+
+const JOB_FIT_SYSTEM_PROMPT = `You are a recruiter telling a candidate how well they fit one job. You get the CANDIDATE (target roles, level, CV) and the JOB posting.
+Return a single JSON object:
+{"score":<0-100>,"summary":"<2 sentences to the candidate: overall fit and the deciding factor>","strengths":["<requirement they meet, with the evidence from their CV>"],"gaps":["<requirement they don't show, and how much it matters>"],"matchedKeywords":["<skill or term from the posting their CV shows>"],"missingKeywords":["<skill or term from the posting their CV lacks>"]}
+Rules: up to 5 strengths and 5 gaps, each under 25 words. Up to 15 keywords each, short (1-3 words), as written in the posting. Only count something as a strength when the CV actually shows it; never assume. Score: 85+ meets nearly everything at the right level, 65-84 good with gaps, 40-64 notable gaps, under 40 a poor fit. No other text.`;
+
 const REQUEST_TIMEOUT_MS = 45_000;
 // Role matching sits in the user's path at the end of a flow — fail fast and
 // fall back to the deterministic match rather than keep them waiting.
@@ -409,5 +428,48 @@ export class OpenAICompatibleProvider implements AIProvider {
         .filter((r) => wanted.has(r.index) && r.bullets.length > 0);
     }
     return result;
+  }
+
+  async rankJobs(input: RankJobsInput): Promise<RankedJob[]> {
+    const jobs = input.jobs
+      .map((j) => `[${j.index}] ${j.title} — ${j.company}${j.location ? ` (${j.location})` : ""}\n${j.excerpt}`)
+      .join("\n\n");
+    const parsed = await this.jsonCall("job_rank", JOB_RANK_SYSTEM_PROMPT, `CANDIDATE:\n${input.candidate}\n\nJOBS:\n${jobs}`, {
+      temperature: 0,
+      maxTokens: 4000,
+    });
+    const wanted = new Set(input.jobs.map((j) => j.index));
+    const seen = new Set<number>();
+    const ranked: RankedJob[] = [];
+    for (const item of Array.isArray(parsed.jobs) ? parsed.jobs : []) {
+      const j = (item ?? {}) as { index?: unknown; score?: unknown; reason?: unknown };
+      const index = Number(j.index);
+      const score = Number(j.score);
+      if (!wanted.has(index) || seen.has(index) || !Number.isFinite(score)) continue;
+      seen.add(index);
+      ranked.push({
+        index,
+        score: Math.max(0, Math.min(100, Math.round(score))),
+        reason: typeof j.reason === "string" ? j.reason.trim().slice(0, 240) : "",
+      });
+    }
+    return ranked;
+  }
+
+  async analyzeJobFit(input: JobFitInput): Promise<JobFitAnalysis> {
+    const { job } = input;
+    const user = `CANDIDATE:\n${input.candidate}\n\nJOB: ${job.title} — ${job.company}${job.location ? ` (${job.location})` : ""}\n${job.description}`;
+    const parsed = await this.jsonCall("job_fit", JOB_FIT_SYSTEM_PROMPT, user, { temperature: 0, maxTokens: 3000 });
+    const score = Number(parsed.score);
+    const summary = typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 600) : "";
+    if (!summary || !Number.isFinite(score)) throw new Error("AI provider returned invalid JSON (job fit)");
+    return {
+      score: Math.max(0, Math.min(100, Math.round(score))),
+      summary,
+      strengths: stringList(parsed.strengths, 5).map((s) => s.slice(0, 240)),
+      gaps: stringList(parsed.gaps, 5).map((s) => s.slice(0, 240)),
+      matchedKeywords: stringList(parsed.matchedKeywords, 15).map((s) => s.slice(0, 60)),
+      missingKeywords: stringList(parsed.missingKeywords, 15).map((s) => s.slice(0, 60)),
+    };
   }
 }

@@ -122,6 +122,21 @@ const envSchema = z.object({
   // PDF / preview renders at once. Each Chromium page holds a whole render in
   // memory: 1 on a small (512 MB) instance.
   MAX_CONCURRENT_RENDERS: z.coerce.number().int().min(1).max(10).default(3),
+  // Jobs (services/jobs/ingest.service.ts): polls employers' public job boards
+  // in the background. Off by default so local dev servers don't all poll;
+  // `npm run jobs:ingest` runs one pass by hand.
+  JOBS_INGEST_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  // How often each board is fetched again.
+  JOBS_REFRESH_HOURS: z.coerce.number().positive().default(6),
+  // Job matching's embeddings (services/ai/embeddings.ts) always use Vertex
+  // AI with VERTEX_API_KEY / VERTEX_PROJECT, whatever AI_PROVIDER is.
+  EMBEDDING_MODEL: z.string().default("gemini-embedding-001"),
+  EMBEDDING_LOCATION: z.string().default("us-central1"),
+  // Sent to the job boards with every request.
+  JOBS_USER_AGENT: z.string().default("Mozilla/5.0 (compatible; JobsIngest/1.0)"),
 }).superRefine((env, ctx) => {
   // Only the AI provider actually in use needs a key.
   const keyName = ({ groq: "GROQ_API_KEY", gemini: "GEMINI_API_KEY", vertex: "VERTEX_API_KEY", mistral: "MISTRAL_API_KEY" } as const)[env.AI_PROVIDER];

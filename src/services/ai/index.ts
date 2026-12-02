@@ -49,4 +49,4 @@ export function getAIProvider(): AIProvider {
   }
 }
 
-export type { AIProvider, AIGenerateInput, CvUserIdentity } from "./provider.interface";
+export type { AIProvider, AIGenerateInput, CvUserIdentity, JobFitAnalysis, RankedJob } from "./provider.interface";

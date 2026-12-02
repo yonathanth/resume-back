@@ -1,10 +1,13 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  // pgvector: job and candidate embeddings for job matching.
+  extensions = [vector]
 }
 
 model User {
@@ -150,6 +153,8 @@ model User {
   feedback            Feedback[]
   prompts             UserPrompt[]
   lifecycleEmails     LifecycleEmail[]
+  jobPreferences      JobPreferences?
+  jobMatches          JobMatch[]
 
   @@index([createdAt])
   @@index([status])
@@ -687,4 +692,143 @@ model Occupation {
   profiles  CareerProfile[]
 
   @@index([category])
+}
+
+// ── Jobs ────────────────────────────────────────────────────────────────────
+// Jobs come straight from employers' public job boards (Greenhouse, Lever,
+// Ashby), polled by services/jobs/ingest.service.ts. One row per board.
+model JobCompany {
+  id            String    @id @default(uuid())
+  // greenhouse | lever | lever_eu | ashby
+  ats           String
+  // The board's name in the ATS's URLs, e.g. "stripe" in boards.greenhouse.io/stripe.
+  slug          String
+  name          String
+  active        Boolean   @default(true)
+  // Set when a fetch starts (it also claims the board, so two servers never
+  // fetch the same one), and when it last succeeded.
+  lastFetchedAt DateTime?
+  lastSuccessAt DateTime?
+  lastError     String?
+  // Failed fetches in a row; a board that keeps failing is switched off.
+  failCount     Int       @default(0)
+  // Open jobs from this board in our market, after the last fetch.
+  openJobs      Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  jobs          Job[]
+
+  @@unique([ats, slug])
+  @@index([active, lastFetchedAt])
+}
+
+model Job {
+  id              String      @id @default(uuid())
+  // Where it came from: the board's ATS (greenhouse | lever | ashby), and the
+  // job's id there. A job seen again is updated, never duplicated.
+  source          String
+  externalId      String
+  companyId       String?
+  company         JobCompany? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  companyName     String
+  title           String
+  // Sanitized HTML (services/jobs/html.ts): safe to render as is.
+  descriptionHtml String
+  department      String?
+  // full_time | part_time | contract | internship | temporary, or null if not stated.
+  employmentType  String?
+  // remote | hybrid | onsite | unknown
+  workplaceType   String      @default("unknown")
+  // As the employer wrote it, e.g. "Berlin, Germany" or "Remote (US)".
+  locationText    String?
+  // ISO 3166 alpha-2 codes found in the locations, plus "EU" (anywhere in
+  // Europe) and "WW" (anywhere). See services/jobs/location.ts.
+  countryCodes    String[]    @default([])
+  salaryMin       Int?
+  salaryMax       Int?
+  salaryCurrency  String?
+  // year | month | hour
+  salaryPeriod    String?
+  // The posting on the employer's site, and where to apply (often the same).
+  url             String
+  applyUrl        String
+  postedAt        DateTime?
+  firstSeenAt     DateTime    @default(now())
+  lastSeenAt      DateTime    @default(now())
+  // Set when the job disappears from its board; cleared if it comes back.
+  closedAt        DateTime?
+  // Hash of what we show (title, description, location, salary): a change
+  // means the job needs updating (and, later, re-matching).
+  contentHash     String
+  // For matching (services/jobs/embed.service.ts): the job as a vector, and
+  // the contentHash it was made from (a different one means re-embed).
+  // Read and written with raw SQL; Prisma can't handle the type.
+  embedding       Unsupported("vector(768)")?
+  embeddingHash   String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  matches         JobMatch[]
+
+  @@unique([source, externalId])
+  @@index([closedAt, postedAt])
+  @@index([companyId])
+  @@index([countryCodes], type: Gin)
+}
+
+// What a user wants from a job, and the candidate side of matching. Matching
+// reads the CV named here (or, when none is, their most recently updated CV).
+model JobPreferences {
+  userId          String    @id
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Up to 5 job titles they're after, e.g. "Backend Engineer".
+  targetTitles    String[]  @default([])
+  // ISO country codes, or "EU" for anywhere in Europe. Empty: anywhere in our market.
+  countries       String[]  @default([])
+  // remote | hybrid | onsite. Empty: any.
+  workplaceTypes  String[]  @default([])
+  // full_time | part_time | contract | internship | temporary. Empty: any.
+  employmentTypes String[]  @default([])
+  // entry | mid | senior | lead | executive, or null to let the CV decide.
+  seniority       String?
+  // Lowest acceptable yearly salary, in salaryCurrency.
+  salaryMin       Int?
+  salaryCurrency  String?
+  cvDocumentId    String?
+  // The candidate text the embedding was made from, and its hash: when the
+  // CV or the preferences change, the hash changes and matches are redone.
+  profileText     String?
+  profileHash     String?
+  embedding       Unsupported("vector(768)")?
+  // When matches were last worked out.
+  matchedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+// A job matched to a user (services/jobs/match.service.ts). The top matches
+// get a short AI ranking (score + one-line reason); opening one can add the
+// full fit analysis, kept here so it's paid for once.
+model JobMatch {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  // 0-100: from the vectors and rules at first, replaced by the AI ranking.
+  score       Int
+  // Cosine similarity of the job and candidate vectors.
+  similarity  Float
+  // One line on why it fits, from the AI ranking. Null below the ranked top.
+  reason      String?
+  rankedByAi  Boolean   @default(false)
+  // Full fit analysis: { summary, strengths[], gaps[], matchedKeywords[], missingKeywords[] }.
+  analysis    Json?
+  analyzedAt  DateTime?
+  // The JobPreferences.profileHash this match was made for.
+  profileHash String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([userId, jobId])
+  @@index([userId, score])
 }

@@ -80,6 +80,38 @@ export interface AIProvider {
   reviewCv(input: ReviewCvInput): Promise<ReviewTip[]>;
   /** Rewrites the requested parts of a CV to fix failing score checks (Pro "AI polish"). */
   polishCv(input: PolishCvInput): Promise<PolishCvResult>;
+  /** Scores a short list of jobs against a candidate, with a one-line reason each (job matching). */
+  rankJobs(input: RankJobsInput): Promise<RankedJob[]>;
+  /** How well one job fits a candidate: strengths, gaps and keywords (the job page's fit panel). */
+  analyzeJobFit(input: JobFitInput): Promise<JobFitAnalysis>;
+}
+
+export interface RankJobsInput {
+  /** The candidate: target roles, level and CV, as plain text. */
+  candidate: string;
+  jobs: { index: number; title: string; company: string; location: string; excerpt: string }[];
+}
+
+export interface RankedJob {
+  index: number;
+  /** 0-100. */
+  score: number;
+  reason: string;
+}
+
+export interface JobFitInput {
+  candidate: string;
+  job: { title: string; company: string; location: string; description: string };
+}
+
+export interface JobFitAnalysis {
+  /** 0-100. */
+  score: number;
+  summary: string;
+  strengths: string[];
+  gaps: string[];
+  matchedKeywords: string[];
+  missingKeywords: string[];
 }
 
 /** What a job asks for, extracted once per job description (see services/score). */

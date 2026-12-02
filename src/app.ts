@@ -20,6 +20,8 @@ import { webhookRoutes } from "./routes/webhook.routes";
 import { templateRoutes } from "./routes/template.routes";
 import { aiTestRoutes } from "./routes/aiTest.routes";
 import { occupationRoutes } from "./routes/occupation.routes";
+import { jobsRoutes } from "./routes/jobs.routes";
+import { jobsMatchRoutes } from "./routes/jobs-match.routes";
 import { notificationRoutes } from "./routes/notification.routes";
 import { activationRoutes } from "./routes/activation.routes";
 import { adminRoutes } from "./routes/admin";
@@ -76,6 +78,8 @@ export async function buildServer(options: { logger?: boolean } = {}) {
   await app.register(webhookRoutes);
   await app.register(templateRoutes);
   await app.register(occupationRoutes);
+  await app.register(jobsRoutes);
+  await app.register(jobsMatchRoutes);
   await app.register(notificationRoutes);
   await app.register(activationRoutes);
   await app.register(adminRoutes);
