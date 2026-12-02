@@ -117,3 +117,11 @@ describe("Free view of a fit analysis", () => {
     expect(view.matchedKeywords).toHaveLength(3);
   });
 });
+
+describe("candidate without a CV", () => {
+  it("tells the AI that only the target roles are known", () => {
+    const text = buildCandidateText({ targetTitles: ["Registered Nurse"], seniority: null, years: null, cvText: "" });
+    expect(text).toContain("Looking for: Registered Nurse");
+    expect(text).toContain("Don't assume any qualification");
+  });
+});

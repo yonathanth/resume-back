@@ -40,6 +40,15 @@ export interface BoardIngestResult {
   error?: string;
 }
 
+// "Spontaneous application", "Don't see the right role?" and the like: talent
+// pools some boards list as jobs. Not jobs anyone can be matched to.
+const PLACEHOLDER_TITLE =
+  /spontaneous application|general application|open application|unsolicited application|talent (pool|community|network)|don.t see (the|a|your) (perfect|right)|future (opportunities|openings)|initiativbewerbung|candidature spontan/i;
+
+export function isPlaceholderJob(title: string): boolean {
+  return PLACEHOLDER_TITLE.test(title);
+}
+
 /** Adds seed boards that aren't in the database yet. */
 export async function syncCompanySeed(): Promise<number> {
   const { count } = await prisma.jobCompany.createMany({
@@ -107,7 +116,7 @@ export async function ingestCompany(company: { id: string; ats: string; slug: st
   // A board can list the same job twice (one per location on some boards).
   const unique = new Map<string, NormalizedJob>();
   for (const job of jobs) if (job.title && job.url && !unique.has(job.externalId)) unique.set(job.externalId, job);
-  const wanted = [...unique.values()].filter((j) => isInMarket(j.countryCodes));
+  const wanted = [...unique.values()].filter((j) => isInMarket(j.countryCodes) && !isPlaceholderJob(j.title));
   result.fetched = unique.size;
   result.inMarket = wanted.length;
 

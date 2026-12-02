@@ -80,6 +80,9 @@ export function buildCandidateText(opts: { targetTitles: string[]; seniority: Se
   if (opts.targetTitles.length) lines.push(`Looking for: ${opts.targetTitles.join(", ")}`);
   if (opts.seniority) lines.push(`Level: ${LEVEL_LABEL[opts.seniority]}${opts.years != null ? ` (${opts.years} years of experience)` : ""}`);
   if (opts.cvText) lines.push("", opts.cvText.slice(0, CV_TEXT_CHARS));
+  // Without a CV the AI only knows the titles: it must not credit them with
+  // licences, degrees or experience the role usually implies.
+  else lines.push("", "No CV yet: only the roles they want are known. Don't assume any qualification, licence, degree or experience.");
   return lines.join("\n").trim();
 }
 

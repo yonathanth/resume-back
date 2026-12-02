@@ -202,3 +202,15 @@ describe("job search filters", () => {
     expect(where.AND).toHaveLength(3);
   });
 });
+
+describe("placeholder postings", () => {
+  it("skips talent pools and spontaneous applications, keeps real jobs", async () => {
+    const { isPlaceholderJob } = await import("../../src/services/jobs/ingest.service");
+    expect(isPlaceholderJob("Spontaneous Application")).toBe(true);
+    expect(isPlaceholderJob("Don't see the perfect fit yet?")).toBe(true);
+    expect(isPlaceholderJob("Join our Talent Pool - Engineering")).toBe(true);
+    expect(isPlaceholderJob("Initiativbewerbung (m/w/d)")).toBe(true);
+    expect(isPlaceholderJob("Senior Backend Engineer")).toBe(false);
+    expect(isPlaceholderJob("Talent Acquisition Partner")).toBe(false);
+  });
+});
