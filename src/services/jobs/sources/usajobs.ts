@@ -21,7 +21,7 @@ interface UsajobsDescriptor {
   PositionLocation?: { LocationName?: string; CountryCode?: string; CityName?: string }[];
   OrganizationName?: string;
   DepartmentName?: string;
-  PositionSchedule?: { Name?: string }[];
+  PositionSchedule?: { Name?: string; Code?: string }[];
   PositionOfferingType?: { Name?: string }[];
   QualificationSummary?: string;
   PositionRemuneration?: { MinimumRange?: string; MaximumRange?: string; RateIntervalCode?: string }[];
@@ -43,6 +43,9 @@ export interface UsajobsItem {
   MatchedObjectId?: string;
   MatchedObjectDescriptor?: UsajobsDescriptor;
 }
+
+// USAJOBS schedule codes, for announcements that leave the name blank.
+const SCHEDULE_CODES: Record<string, string> = { "1": "Full-time", "2": "Part-time", "4": "Temporary", "5": "Part-time" };
 
 /** "PA" / "Per Year" → year, "PH" / "Per Hour" → hour. */
 export function usajobsPeriod(code: string | undefined): SalaryPeriod | null {
@@ -88,7 +91,11 @@ export function normalizeUsajobsItem(item: UsajobsItem): NormalizedJob | null {
     title: tidyTitle(d.PositionTitle),
     descriptionHtml: cleanDescriptionHtml(html),
     department: d.DepartmentName?.trim() || null,
-    employmentType: normalizeEmploymentType(d.PositionSchedule?.[0]?.Name, d.PositionOfferingType?.[0]?.Name, d.PositionTitle),
+    employmentType: normalizeEmploymentType(
+      d.PositionSchedule?.[0]?.Name || SCHEDULE_CODES[d.PositionSchedule?.[0]?.Code ?? ""],
+      d.PositionOfferingType?.[0]?.Name,
+      d.PositionTitle,
+    ),
     workplaceType: details.RemoteIndicator ? "remote" : details.TeleworkEligible ? "hybrid" : "onsite",
     locationText,
     countryCodes,

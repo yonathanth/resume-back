@@ -133,3 +133,12 @@ describe("SmartRecruiters locations", () => {
     expect(job.countryCodes).toEqual(["IE"]);
   });
 });
+
+describe("USAJOBS schedules", () => {
+  it("reads the schedule code when the name is blank", () => {
+    const job = normalizeUsajobsItem({
+      MatchedObjectDescriptor: { PositionID: "A1", PositionTitle: "Program Analyst", PositionURI: "https://www.usajobs.gov/job/1", PositionSchedule: [{ Name: "", Code: "1" }] },
+    });
+    expect(job!.employmentType).toBe("full_time");
+  });
+});
