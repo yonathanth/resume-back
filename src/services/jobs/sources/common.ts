@@ -13,11 +13,15 @@ export async function fetchJson<T>(url: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+// Whole words only: "intern" but not "International" or "Internal".
+const INTERNSHIP = /\b(interns?|internships?|werkstudent(in)?|working student|apprentices?|apprenticeships?|trainees?|praktikum|praktikant(in)?|stagiaire|alternan(ce|t))\b/i;
+
 export function normalizeEmploymentType(...values: (string | null | undefined)[]): EmploymentType | null {
-  for (const value of values) {
-    const v = (value ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  // An internship anywhere (often only the title says so) beats a generic "Full-time" label.
+  if (values.some((value) => INTERNSHIP.test(value ?? ""))) return "internship";
+  const all = values.map((value) => (value ?? "").toLowerCase().replace(/[^a-z]/g, ""));
+  for (const v of all) {
     if (!v) continue;
-    if (v.includes("intern") || v.includes("werkstudent") || v.includes("apprentice") || v.includes("trainee")) return "internship";
     if (v.includes("parttime")) return "part_time";
     if (v.includes("temp") || v.includes("seasonal") || v.includes("fixedterm")) return "temporary";
     if (v.includes("contract") || v.includes("freelance")) return "contract";

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { prisma } from "../../db/client";
 import { cvPlainText } from "../score/score.service";
+import { cvLanguages, detectLanguage } from "./language";
 
 // The candidate side of job matching: who the user is (their CV) and what
 // they want (JobPreferences), as one text for the embedding and the AI.
@@ -73,6 +74,8 @@ export interface CandidateProfile {
   seniority: Seniority | null;
   targetTitles: string[];
   cvDocumentId: string | null;
+  /** Languages they can work in (ISO 639-1): English, those their CV lists, and the one it's written in. */
+  languages: string[];
 }
 
 export function buildCandidateText(opts: { targetTitles: string[]; seniority: Seniority | null; years: number | null; cvText: string }): string {
@@ -84,6 +87,14 @@ export function buildCandidateText(opts: { targetTitles: string[]; seniority: Se
   // licences, degrees or experience the role usually implies.
   else lines.push("", "No CV yet: only the roles they want are known. Don't assume any qualification, licence, degree or experience.");
   return lines.join("\n").trim();
+}
+
+/** English always; plus the languages a CV lists and the one it's written in. */
+export function candidateLanguages(listed: unknown, cvText: string): string[] {
+  const langs = new Set(["en", ...cvLanguages(listed)]);
+  const written = cvText ? detectLanguage(cvText) : null;
+  if (written) langs.add(written);
+  return [...langs].sort();
 }
 
 /** The CV matching reads: the one chosen in preferences, else the most recently edited one with content. */
@@ -126,10 +137,11 @@ export async function loadCandidate(userId: string): Promise<CandidateProfile | 
   const years = yearsOfExperience(content.experience);
   const seniority = estimateSeniority({ chosen: prefs?.seniority, careerStage: user.careerStage, years });
   const text = buildCandidateText({ targetTitles, seniority, years, cvText });
+  const languages = candidateLanguages(content.languages, cvText);
   // Filters are part of the hash: changing them means a new set of matches.
   const filters = prefs
-    ? [prefs.countries, prefs.workplaceTypes, prefs.employmentTypes, prefs.salaryMin, prefs.salaryCurrency]
-    : [];
+    ? [prefs.countries, prefs.workplaceTypes, prefs.employmentTypes, prefs.salaryMin, prefs.salaryCurrency, languages]
+    : [languages];
   const hash = createHash("sha256").update(JSON.stringify([text, filters])).digest("hex").slice(0, 32);
-  return { text, hash, seniority, targetTitles, cvDocumentId: cv?.id ?? null };
+  return { text, hash, seniority, targetTitles, cvDocumentId: cv?.id ?? null, languages };
 }

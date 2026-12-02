@@ -141,6 +141,14 @@ const envSchema = z.object({
   // AI with VERTEX_API_KEY / VERTEX_PROJECT, whatever AI_PROVIDER is.
   EMBEDDING_MODEL: z.string().default("gemini-embedding-001"),
   EMBEDDING_LOCATION: z.string().default("us-central1"),
+  // Most open jobs kept per board (SmartRecruiters, USAJOBS): the newest in our
+  // market. Keeps one huge employer from crowding everyone else out. Raise on
+  // a server with room.
+  JOBS_MAX_PER_BOARD: z.coerce.number().int().positive().default(1500),
+  // USAJOBS (US federal jobs): the key from developer.usajobs.gov and the email
+  // it was issued to. Off until both are set.
+  USAJOBS_API_KEY: z.string().optional(),
+  USAJOBS_EMAIL: z.string().optional(),
   // Sent to the job boards with every request.
   JOBS_USER_AGENT: z.string().default("Mozilla/5.0 (compatible; JobsIngest/1.0)"),
 }).superRefine((env, ctx) => {

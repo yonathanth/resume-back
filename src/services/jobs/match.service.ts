@@ -120,7 +120,11 @@ async function ensureCandidateEmbedding(userId: string, candidate: CandidateProf
     WHERE "userId" = ${userId}`;
 }
 
-async function retrieve(userId: string, prefs: { countries: string[]; workplaceTypes: string[]; employmentTypes: string[] }): Promise<RetrievedJob[]> {
+async function retrieve(
+  userId: string,
+  prefs: { countries: string[]; workplaceTypes: string[]; employmentTypes: string[] },
+  languages: string[],
+): Promise<RetrievedJob[]> {
   const countries = prefs.countries.length ? expandCountries(prefs.countries) : null;
   // Jobs that don't say remote/hybrid/on-site are kept unless only remote is wanted.
   const workplace = prefs.workplaceTypes.length
@@ -143,6 +147,8 @@ async function retrieve(userId: string, prefs: { countries: string[]; workplaceT
       AND (${workplace}::text[] IS NULL OR j."workplaceType" = ANY(${workplace}::text[]))
       AND (${employment}::text[] IS NULL OR j."employmentType" = ANY(${employment}::text[])
            OR (j."employmentType" IS NULL AND ${employmentAllowsUnstated}))
+      -- Only postings in a language they work in (unknown ones stay in).
+      AND (j.language IS NULL OR j.language = ANY(${languages}::text[]))
     ORDER BY j.embedding <=> p.embedding
     LIMIT ${RETRIEVE}`;
 }
@@ -163,7 +169,7 @@ export async function refreshMatches(userId: string): Promise<RefreshResult> {
   const prefs = await prisma.jobPreferences.findUniqueOrThrow({ where: { userId } });
 
   const now = Date.now();
-  const scored = (await retrieve(userId, prefs))
+  const scored = (await retrieve(userId, prefs, candidate.languages))
     .filter((j) => meetsSalary(j, prefs.salaryMin, prefs.salaryCurrency))
     .map((j) => ({ ...j, similarity: Number(j.similarity), score: ruleScore(j, candidate, now), reason: null as string | null, rankedByAi: false }))
     .sort((a, b) => b.score - a.score)
@@ -266,6 +272,7 @@ const MATCH_JOB_SELECT = {
   postedAt: true,
   firstSeenAt: true,
   closedAt: true,
+  language: true,
 } satisfies Prisma.JobSelect;
 
 /** The user's stored matches, best first, open jobs only. */

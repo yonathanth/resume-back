@@ -741,6 +741,10 @@ model Job {
   employmentType  String?
   // remote | hybrid | onsite | unknown
   workplaceType   String      @default("unknown")
+  // The posting's language (ISO 639-1), from the source or detected
+  // (services/jobs/language.ts). Matching only offers non-English jobs to people
+  // whose CV shows the language. Null: unknown.
+  language        String?
   // As the employer wrote it, e.g. "Berlin, Germany" or "Remote (US)".
   locationText    String?
   // ISO 3166 alpha-2 codes found in the locations, plus "EU" (anywhere in
@@ -777,6 +781,7 @@ model Job {
   @@index([closedAt, postedAt])
   @@index([companyId])
   @@index([countryCodes], type: Gin)
+  @@index([language])
 }
 
 // What a user wants from a job, and the candidate side of matching. Matching

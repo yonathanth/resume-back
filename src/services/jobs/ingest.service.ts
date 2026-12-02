@@ -3,6 +3,9 @@ import { env } from "../../config/env";
 import { JOB_COMPANY_SEED } from "../../config/job-companies";
 import { prisma } from "../../db/client";
 import { embedPendingJobs } from "./embed.service";
+import { htmlToText } from "./html";
+import { detectLanguage } from "./language";
+import { isUsajobsConfigured } from "./sources/usajobs";
 import { isInMarket } from "./location";
 import { jobContentHash } from "./sources/common";
 import { fetchBoard, sourceOf } from "./sources";
@@ -49,10 +52,11 @@ export function isPlaceholderJob(title: string): boolean {
   return PLACEHOLDER_TITLE.test(title);
 }
 
-/** Adds seed boards that aren't in the database yet. */
+/** Adds seed boards that aren't in the database yet (USAJOBS once its key is set). */
 export async function syncCompanySeed(): Promise<number> {
+  const seed = [...JOB_COMPANY_SEED, ...(isUsajobsConfigured() ? [{ ats: "usajobs" as const, slug: "all", name: "USAJOBS" }] : [])];
   const { count } = await prisma.jobCompany.createMany({
-    data: JOB_COMPANY_SEED.map((c) => ({ ats: c.ats, slug: c.slug, name: c.name })),
+    data: seed.map((c) => ({ ats: c.ats, slug: c.slug, name: c.name })),
     skipDuplicates: true,
   });
   return count;
@@ -60,7 +64,8 @@ export async function syncCompanySeed(): Promise<number> {
 
 function toJobData(job: NormalizedJob, hash: string, companyName: string) {
   return {
-    companyName,
+    companyName: job.companyName?.trim() || companyName,
+    language: job.language ?? detectLanguage(`${job.title}\n${htmlToText(job.descriptionHtml)}`),
     title: job.title,
     descriptionHtml: job.descriptionHtml,
     department: job.department,
@@ -94,10 +99,16 @@ export async function ingestCompany(company: { id: string; ats: string; slug: st
     return { ...result, error: "unknown ats" };
   }
 
+  const source = sourceOf(ats);
+  // What this board already has: sources with a call per job only fetch the new ones.
+  const known = new Set((await prisma.job.findMany({ where: { companyId: company.id }, select: { externalId: true } })).map((j) => j.externalId));
+
   let jobs: NormalizedJob[];
+  let deferredIds: string[] = [];
   try {
-    const board = await fetchBoard(ats, company.slug);
+    const board = await fetchBoard(ats, company.slug, { known });
     jobs = board.jobs;
+    deferredIds = board.deferredIds ?? [];
   } catch (err) {
     const notFound = err instanceof BoardFetchError && err.status === 404;
     const failCount = company.failCount + 1;
@@ -111,11 +122,10 @@ export async function ingestCompany(company: { id: string; ats: string; slug: st
     return { ...result, error: message };
   }
 
-  const source = sourceOf(ats);
   const now = new Date();
   // A board can list the same job twice (one per location on some boards).
   const unique = new Map<string, NormalizedJob>();
-  for (const job of jobs) if (job.title && job.url && !unique.has(job.externalId)) unique.set(job.externalId, job);
+  for (const job of jobs) if (job.title && (job.url || job.keepContent) && !unique.has(job.externalId)) unique.set(job.externalId, job);
   const wanted = [...unique.values()].filter((j) => isInMarket(j.countryCodes) && !isPlaceholderJob(j.title));
   result.fetched = unique.size;
   result.inMarket = wanted.length;
@@ -132,7 +142,15 @@ export async function ingestCompany(company: { id: string; ats: string; slug: st
   const toCreate: Prisma.JobCreateManyInput[] = [];
   const toUpdate: { id: string; data: Prisma.JobUpdateInput }[] = [];
   const unchangedIds: string[] = [];
+  const reopenIds: string[] = [];
   for (const job of wanted) {
+    // Listed again but not re-fetched: what we stored still stands.
+    if (job.keepContent) {
+      const prev = existing.get(job.externalId);
+      if (prev?.closedAt) reopenIds.push(prev.id);
+      else if (prev) unchangedIds.push(prev.id);
+      continue;
+    }
     const hash = jobContentHash(job);
     const data = toJobData(job, hash, company.name);
     const prev = existing.get(job.externalId);
@@ -155,17 +173,22 @@ export async function ingestCompany(company: { id: string; ats: string; slug: st
   for (const batch of chunks(unchangedIds, 1000)) {
     await prisma.job.updateMany({ where: { id: { in: batch } }, data: { lastSeenAt: now } });
   }
-  // Whatever this board had open before and doesn't list now has closed.
+  for (const batch of chunks(reopenIds, 1000)) {
+    await prisma.job.updateMany({ where: { id: { in: batch } }, data: { lastSeenAt: now, closedAt: null } });
+  }
+  // Whatever this board had open before and doesn't list now has closed
+  // (jobs it lists but we didn't get to this run are still open).
+  const stillListed = [...wanted.map((j) => j.externalId), ...deferredIds];
   result.closed = (
     await prisma.job.updateMany({
-      where: { companyId: company.id, closedAt: null, externalId: { notIn: wanted.map((j) => j.externalId) } },
+      where: { companyId: company.id, closedAt: null, externalId: { notIn: stillListed } },
       data: { closedAt: now },
     })
   ).count;
 
   await prisma.jobCompany.update({
     where: { id: company.id },
-    data: { lastSuccessAt: now, failCount: 0, lastError: null, openJobs: wanted.length },
+    data: { lastSuccessAt: now, failCount: 0, lastError: null, openJobs: wanted.length + deferredIds.length },
   });
   result.ok = true;
   return result;

@@ -1,9 +1,11 @@
-import type { AtsType, BoardResult } from "../types";
+import type { AtsType, BoardResult, FetchContext } from "../types";
 import { fetchAshbyBoard } from "./ashby";
 import { fetchGreenhouseBoard } from "./greenhouse";
 import { fetchLeverBoard } from "./lever";
+import { fetchSmartRecruitersBoard } from "./smartrecruiters";
+import { fetchUsajobsBoard } from "./usajobs";
 
-export function fetchBoard(ats: AtsType, slug: string): Promise<BoardResult> {
+export function fetchBoard(ats: AtsType, slug: string, ctx: FetchContext = { known: new Set() }): Promise<BoardResult> {
   switch (ats) {
     case "greenhouse":
       return fetchGreenhouseBoard(slug);
@@ -13,6 +15,10 @@ export function fetchBoard(ats: AtsType, slug: string): Promise<BoardResult> {
       return fetchLeverBoard(slug, "eu");
     case "ashby":
       return fetchAshbyBoard(slug);
+    case "smartrecruiters":
+      return fetchSmartRecruitersBoard(slug, ctx);
+    case "usajobs":
+      return fetchUsajobsBoard();
   }
 }
 

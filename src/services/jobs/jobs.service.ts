@@ -46,6 +46,7 @@ const LIST_SELECT = {
   salaryPeriod: true,
   postedAt: true,
   firstSeenAt: true,
+  language: true,
 } satisfies Prisma.JobSelect;
 
 export function buildJobWhere(search: Omit<JobSearch, "page" | "pageSize">): Prisma.JobWhereInput {
