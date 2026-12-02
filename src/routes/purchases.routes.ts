@@ -10,7 +10,11 @@ import { getPricingCatalog, lifetimeOfferStatus } from "../services/pricing.serv
 import { isCvLocked } from "../services/entitlement.service";
 import { resolveAccess } from "../services/access.service";
 
-// One-time purchases — never a subscription: Plus Lifetime, and unlocking one
+// Pay-per-CV unlocks were retired with the move to a single Pro plan; the
+// code path stays for CVs locked before then.
+const PAY_PER_CV_SOLD = false;
+
+// One-time purchases — never a subscription: Pro Lifetime, and (retired) unlocking one
 // CV's download. Fulfillment (the LIFETIME_PLUS grant, the CV's unlockedAt)
 // happens off Dodo's `payment.succeeded` webhook, not here — see webhook.routes.ts
 // and services/dodo/payment-fulfillment.service.ts.
@@ -36,9 +40,11 @@ export async function purchaseRoutes(app: FastifyInstance) {
     if (parsed.data.product === "plus_lifetime") {
       const offer = await lifetimeOfferStatus();
       if (!offer.available) {
-        return sendError(reply, 410, "OFFER_UNAVAILABLE", "The Plus Lifetime deal isn't available right now.");
+        return sendError(reply, 410, "OFFER_UNAVAILABLE", "Pro Lifetime isn't available right now.");
       }
       product = "plus_lifetime";
+    } else if (!PAY_PER_CV_SOLD) {
+      return sendError(reply, 410, "PRODUCT_RETIRED", "Single CV downloads aren't sold any more. Upgrade to Pro to download.");
     } else {
       const doc = await prisma.cVDocument.findFirst({
         where: { id: parsed.data.cvDocumentId, userId: user.id },

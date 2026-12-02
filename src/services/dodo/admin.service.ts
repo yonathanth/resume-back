@@ -68,7 +68,7 @@ const DODO_PAYMENT_STATUS: Partial<Record<OrderStatus, "succeeded" | "failed" | 
 };
 
 const PURCHASE_LABEL: Record<string, string> = {
-  plus_lifetime: "Plus Lifetime",
+  plus_lifetime: "Pro Lifetime",
   cv_new: "Download one new CV",
   cv_edit: "Download one tailored or improved CV",
 };

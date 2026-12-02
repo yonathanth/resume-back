@@ -5,6 +5,7 @@ import {
   PAID_TIERS,
   getOneTimeProduct,
   getSubscriptionPlan,
+  isSoldTier,
   type BillingPeriod,
   type PaidTier,
 } from "./billing/plans";
@@ -55,7 +56,7 @@ export async function getPricingCatalog() {
     plans[tier] = {} as Record<BillingPeriod, { price: number; available: boolean }>;
     for (const period of BILLING_PERIODS) {
       const plan = getSubscriptionPlan(tier, period);
-      plans[tier][period] = { price: plan.price, available: Boolean(plan.productId) };
+      plans[tier][period] = { price: plan.price, available: isSoldTier(tier) && Boolean(plan.productId) };
     }
   }
   const { seatsLeft: _seatsLeft, ...offer } = await lifetimeOfferStatus(settings);
@@ -69,9 +70,10 @@ export async function getPricingCatalog() {
       quarterly: settings.plans.plus.quarterly,
     },
     lifetime: { price: ONE_TIME_PRICES.plus_lifetime, limits: settings.plans.plus.lifetime, offer },
+    // Retired: never on sale (kept in the shape for older clients).
     payPerCv: {
-      cv_new: { price: ONE_TIME_PRICES.cv_new, available: Boolean(getOneTimeProduct("cv_new").productId) },
-      cv_edit: { price: ONE_TIME_PRICES.cv_edit, available: Boolean(getOneTimeProduct("cv_edit").productId) },
+      cv_new: { price: ONE_TIME_PRICES.cv_new, available: false },
+      cv_edit: { price: ONE_TIME_PRICES.cv_edit, available: false },
     },
   };
 }
