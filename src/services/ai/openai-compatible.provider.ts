@@ -120,7 +120,7 @@ Return a single JSON object: {"letter":"<the letter, paragraphs separated by bla
 
 // Tells that a draft slipped into template / AI voice; one is enough to ask again.
 export const COVER_LETTER_TELLS = [
-  /i am writing to/i,
+  /i(['’]m| am) writing to/i,
   /\b(thrilled|passionate|synergy|leverag(e|ing)|cutting-edge|seamless(ly)?|delve|tapestry|testament|spearhead(ed)?|results-driven|go-getter)\b/i,
   /proven track record|fast-paced|team player|hit the ground running|meaningful impact|i am confident that|in today's/i,
   /\b(furthermore|moreover|additionally),/i,
