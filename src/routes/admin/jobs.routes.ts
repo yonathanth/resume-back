@@ -22,39 +22,43 @@ const toggleBody = z.object({ active: z.boolean() });
 export async function adminJobsRoutes(app: FastifyInstance) {
   app.get("/api/v1/admin/jobs/overview", { preHandler: requirePermission("overview:read") }, async (_request, reply) => {
     const dayAgo = daysAgo(1);
-    const [open, embedded, newToday, closedToday, bySource, byLanguage, boards, failing, inactive, users, matches, saved, applied, letters, alerts, lastFetch] =
-      await Promise.all([
-        prisma.job.count({ where: { closedAt: null } }),
-        prisma.job.count({ where: { closedAt: null, embeddingHash: { not: null } } }),
-        prisma.job.count({ where: { firstSeenAt: { gte: dayAgo } } }),
-        prisma.job.count({ where: { closedAt: { gte: dayAgo } } }),
-        prisma.job.groupBy({ by: ["source"], where: { closedAt: null }, _count: { _all: true } }),
-        prisma.job.groupBy({ by: ["language"], where: { closedAt: null }, _count: { _all: true } }),
-        prisma.jobCompany.count(),
-        prisma.jobCompany.count({ where: { active: true, failCount: { gt: 0 } } }),
-        prisma.jobCompany.count({ where: { active: false } }),
-        prisma.jobPreferences.count({ where: { profileHash: { not: null } } }),
-        prisma.jobMatch.count(),
-        prisma.savedJob.count(),
-        prisma.savedJob.count({ where: { status: { in: ["applied", "interviewing", "offer"] } } }),
-        prisma.coverLetter.count(),
-        prisma.jobPreferences.groupBy({ by: ["alertFrequency"], _count: { _all: true } }),
-        prisma.jobCompany.findFirst({ where: { lastSuccessAt: { not: null } }, orderBy: { lastSuccessAt: "desc" }, select: { lastSuccessAt: true } }),
-      ]);
+    // Few queries, a few at a time: the counts are folded into single scans so
+    // the page doesn't take a dozen pool connections at once.
+    const [[jobs], [boards], [usage]] = await Promise.all([
+      prisma.$queryRaw<{ open: number; embedded: number; newToday: number; closedToday: number }[]>`
+        SELECT count(*) FILTER (WHERE "closedAt" IS NULL)::int AS open,
+               count(*) FILTER (WHERE "closedAt" IS NULL AND "embeddingHash" IS NOT NULL)::int AS embedded,
+               count(*) FILTER (WHERE "firstSeenAt" >= ${dayAgo})::int AS "newToday",
+               count(*) FILTER (WHERE "closedAt" >= ${dayAgo})::int AS "closedToday"
+        FROM "Job"`,
+      prisma.$queryRaw<{ total: number; failing: number; inactive: number; lastSuccessAt: Date | null }[]>`
+        SELECT count(*)::int AS total,
+               count(*) FILTER (WHERE active AND "failCount" > 0)::int AS failing,
+               count(*) FILTER (WHERE NOT active)::int AS inactive,
+               max("lastSuccessAt") AS "lastSuccessAt"
+        FROM "JobCompany"`,
+      prisma.$queryRaw<{ matchingUsers: number; matches: number; savedJobs: number; applied: number; coverLetters: number; daily: number; weekly: number; off: number }[]>`
+        SELECT (SELECT count(*) FROM "JobPreferences" WHERE "profileHash" IS NOT NULL)::int AS "matchingUsers",
+               (SELECT count(*) FROM "JobMatch")::int AS matches,
+               (SELECT count(*) FROM "SavedJob")::int AS "savedJobs",
+               (SELECT count(*) FROM "SavedJob" WHERE status IN ('applied', 'interviewing', 'offer'))::int AS applied,
+               (SELECT count(*) FROM "CoverLetter")::int AS "coverLetters",
+               (SELECT count(*) FROM "JobPreferences" WHERE "alertFrequency" = 'daily')::int AS daily,
+               (SELECT count(*) FROM "JobPreferences" WHERE "alertFrequency" = 'weekly')::int AS weekly,
+               (SELECT count(*) FROM "JobPreferences" WHERE "alertFrequency" = 'off')::int AS off`,
+    ]);
+    const [bySource, byLanguage] = await Promise.all([
+      prisma.job.groupBy({ by: ["source"], where: { closedAt: null }, _count: { _all: true } }),
+      prisma.job.groupBy({ by: ["language"], where: { closedAt: null }, _count: { _all: true } }),
+    ]);
+    const { daily, weekly, off, ...rest } = usage;
     return reply.send({
       data: {
-        jobs: { open, embedded, newToday, closedToday },
+        jobs,
         bySource: bySource.map((s) => ({ source: s.source, open: s._count._all })).sort((a, b) => b.open - a.open),
         byLanguage: byLanguage.map((l) => ({ language: l.language, open: l._count._all })).sort((a, b) => b.open - a.open),
-        boards: { total: boards, failing, inactive, lastSuccessAt: lastFetch?.lastSuccessAt ?? null },
-        usage: {
-          matchingUsers: users,
-          matches,
-          savedJobs: saved,
-          applied,
-          coverLetters: letters,
-          alerts: Object.fromEntries(alerts.map((a) => [a.alertFrequency, a._count._all])),
-        },
+        boards,
+        usage: { ...rest, alerts: { daily, weekly, off } },
       },
       error: null,
     });
