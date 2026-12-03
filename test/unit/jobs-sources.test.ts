@@ -214,3 +214,20 @@ describe("placeholder postings", () => {
     expect(isPlaceholderJob("Talent Acquisition Partner")).toBe(false);
   });
 });
+
+describe("emoji in postings", () => {
+  it("strips emoji, flags and joiners from descriptions and titles, keeps (c) (R) (TM)", async () => {
+    const { tidyTitle } = await import("../../src/services/jobs/sources/common");
+    const html = cleanDescriptionHtml("<h3>➡️ What you'll do</h3><ul><li>🚀 Ship things</li><li>Work with Salesforce™ and Acme®</li></ul><p>Based in 🇬🇧 London 👩🏽‍💻</p>");
+    expect(html).toBe("<h3>What you'll do</h3><ul><li>Ship things</li><li>Work with Salesforce™ and Acme®</li></ul><p>Based in London </p>");
+    expect(tidyTitle("🚀 Senior Engineer 💻")).toBe("Senior Engineer");
+  });
+});
+
+describe("empty headings", () => {
+  it("drops headings with nothing under them, keeps ones with content", () => {
+    expect(cleanDescriptionHtml('<h3>Company Description</h3><img src="x"><h3>Job Description</h3><p>Build things</p><h3>Videos</h3>')).toBe(
+      "<h3>Job Description</h3><p>Build things</p>",
+    );
+  });
+});

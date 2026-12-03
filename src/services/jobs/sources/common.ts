@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stripEmoji } from "../html";
 import { env } from "../../../config/env";
 import { BoardFetchError, type EmploymentType, type NormalizedJob, type SalaryPeriod } from "../types";
 
@@ -50,7 +51,7 @@ export function toDate(value: unknown): Date | null {
 }
 
 export function tidyTitle(title: string): string {
-  return title.replace(/\s+/g, " ").trim();
+  return stripEmoji(title).replace(/\s+/g, " ").trim();
 }
 
 /** Changes whenever something we show about the job changes. */

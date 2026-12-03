@@ -34,8 +34,31 @@ export function decodeEntities(text: string): string {
     .replace(/&amp;/g, "&");
 }
 
+// Emoji employers decorate postings with (🚀 👉 💰 ➡️, flags, skin tones and
+// the joiners between them). Text symbols that belong to names stay: © ® ™.
+const EMOJI = /(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D\u20E3]/gu;
+
+/** Text without emoji, and without the gap one leaves at the start of a line. */
+export function stripEmoji(text: string): string {
+  return text.replace(EMOJI, "").replace(/[ \t]{2,}/g, " ");
+}
+
+// A heading with nothing under it (its section was only images, or empty):
+// followed straight by another heading, or by the end.
+const EMPTY_HEADING = /<h([2-4])>[^<]*<\/h\1>(?=\s*(?:<h[2-4]>|$))/g;
+
+function dropEmptyHeadings(html: string): string {
+  for (let prev = ""; prev !== html; ) {
+    prev = html;
+    html = html.replace(EMPTY_HEADING, "");
+  }
+  return html;
+}
+
 export function cleanDescriptionHtml(html: string): string {
-  const clean = sanitizeHtml(html, OPTIONS)
+  const clean = dropEmptyHeadings(stripEmoji(sanitizeHtml(html, OPTIONS)).trim())
+    // A heading or item that started with an emoji starts with a space now.
+    .replace(/(<(?:p|li|h[2-4]|td|th)>)\s+/g, "$1")
     .replace(/ /g, " ")
     .replace(/\n\s*\n+/g, "\n")
     .replace(/(<br \/>\s*){3,}/g, "<br /><br />")
