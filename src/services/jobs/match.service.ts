@@ -60,6 +60,23 @@ const titleWords = (title: string) =>
     .split(/[^\p{L}\p{N}+#]+/u)
     .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
 
+const DAY_MS = 24 * 3600_000;
+// Matches only come from jobs posted this recently; when filters leave too few,
+// the window widens once. Employers leave "evergreen" postings up for months
+// or years (Lever's median is ~2 years): those aren't what people want first.
+export const MATCH_MAX_AGE_DAYS = 60;
+const MATCH_WIDER_AGE_DAYS = 180;
+const MIN_RESULTS_BEFORE_WIDENING = 30;
+
+/** Newer is better: +8 this week, +4 within 3 weeks, nothing to 45 days, -6 after. */
+export function freshnessBonus(job: { postedAt: Date | null; firstSeenAt: Date }, now = Date.now()): number {
+  const days = (now - (job.postedAt ?? job.firstSeenAt).getTime()) / DAY_MS;
+  if (days < 7) return 8;
+  if (days < 21) return 4;
+  if (days < 45) return 0;
+  return -6;
+}
+
 /** The rules on top of similarity: title overlap, level fit, freshness. */
 export function ruleScore(
   job: { title: string; similarity: number; postedAt: Date | null; firstSeenAt: Date },
@@ -82,8 +99,7 @@ export function ruleScore(
     score -= gap >= 2 ? 25 : gap === 1 ? 8 : 0;
   }
 
-  const posted = (job.postedAt ?? job.firstSeenAt).getTime();
-  if (now - posted < 7 * 24 * 3600_000) score += 3;
+  score += freshnessBonus(job, now);
   return Math.max(1, Math.min(99, Math.round(score)));
 }
 
@@ -124,7 +140,9 @@ async function retrieve(
   userId: string,
   prefs: { countries: string[]; workplaceTypes: string[]; employmentTypes: string[] },
   languages: string[],
+  maxAgeDays: number,
 ): Promise<RetrievedJob[]> {
+  const since = new Date(Date.now() - maxAgeDays * DAY_MS);
   const countries = prefs.countries.length ? expandCountries(prefs.countries) : null;
   // Jobs that don't say remote/hybrid/on-site are kept unless only remote is wanted.
   const workplace = prefs.workplaceTypes.length
@@ -149,6 +167,8 @@ async function retrieve(
            OR (j."employmentType" IS NULL AND ${employmentAllowsUnstated}))
       -- Only postings in a language they work in (unknown ones stay in).
       AND (j.language IS NULL OR j.language = ANY(${languages}::text[]))
+      -- Recent postings only (the posting date, or when we first saw it).
+      AND coalesce(j."postedAt", j."firstSeenAt") >= ${since}
     ORDER BY j.embedding <=> p.embedding
     LIMIT ${RETRIEVE}`;
 }
@@ -169,7 +189,9 @@ export async function refreshMatches(userId: string): Promise<RefreshResult> {
   const prefs = await prisma.jobPreferences.findUniqueOrThrow({ where: { userId } });
 
   const now = Date.now();
-  const scored = (await retrieve(userId, prefs, candidate.languages))
+  let retrieved = await retrieve(userId, prefs, candidate.languages, MATCH_MAX_AGE_DAYS);
+  if (retrieved.length < MIN_RESULTS_BEFORE_WIDENING) retrieved = await retrieve(userId, prefs, candidate.languages, MATCH_WIDER_AGE_DAYS);
+  const scored = retrieved
     .filter((j) => meetsSalary(j, prefs.salaryMin, prefs.salaryCurrency))
     .map((j) => ({ ...j, similarity: Number(j.similarity), score: ruleScore(j, candidate, now), reason: null as string | null, rankedByAi: false }))
     .sort((a, b) => b.score - a.score)

@@ -125,3 +125,16 @@ describe("candidate without a CV", () => {
     expect(text).toContain("Don't assume any qualification");
   });
 });
+
+describe("freshness", () => {
+  it("rewards new postings and marks down old ones", async () => {
+    const { freshnessBonus } = await import("../../src/services/jobs/match.service");
+    const at = (days: number) => ({ postedAt: new Date(NOW.getTime() - days * 86400_000), firstSeenAt: NOW });
+    expect(freshnessBonus(at(2), NOW.getTime())).toBe(8);
+    expect(freshnessBonus(at(14), NOW.getTime())).toBe(4);
+    expect(freshnessBonus(at(30), NOW.getTime())).toBe(0);
+    expect(freshnessBonus(at(50), NOW.getTime())).toBe(-6);
+    // No posting date: when we first saw it.
+    expect(freshnessBonus({ postedAt: null, firstSeenAt: new Date(NOW.getTime() - 86400_000) }, NOW.getTime())).toBe(8);
+  });
+});
