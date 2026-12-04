@@ -4,12 +4,14 @@ import { z } from "zod";
 import { prisma } from "../../db/client";
 import { requirePermission } from "../../middleware/auth.middleware";
 import { ingestCompany } from "../../services/jobs/ingest.service";
+import { ATS_TYPES } from "../../services/jobs/types";
 import { sendError } from "../../utils/http-error";
 import { audit, daysAgo, paged, pageArgs, paginationSchema, parseOr400, uuidParam } from "./helpers";
 
 // Jobs: how many there are and where they come from, each board's health
-// (last fetch, failures, open jobs), and how people use matching. Boards can
-// be switched off/on and fetched on demand.
+// (last fetch, failures, open jobs), how people use matching, whether job
+// alert emails go out, and which jobs people save. Boards can be added,
+// switched off/on and fetched on demand.
 
 const sourcesQuery = paginationSchema.extend({
   status: z.enum(["all", "failing", "inactive", "active"]).default("all"),
@@ -18,6 +20,19 @@ const sourcesQuery = paginationSchema.extend({
 });
 
 const toggleBody = z.object({ active: z.boolean() });
+
+// A board to add: the ATS and the board's name in its URLs ("stripe" in
+// boards.greenhouse.io/stripe; "tenant.wd5/Site" for Workday).
+const addBody = z.object({
+  ats: z.enum(ATS_TYPES),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .regex(/^[A-Za-z0-9._\-/]+$/, "Use the board's name as it appears in its URL"),
+  name: z.string().trim().min(1).max(120),
+});
 
 export async function adminJobsRoutes(app: FastifyInstance) {
   app.get("/api/v1/admin/jobs/overview", { preHandler: requirePermission("overview:read") }, async (_request, reply) => {
@@ -47,9 +62,26 @@ export async function adminJobsRoutes(app: FastifyInstance) {
                (SELECT count(*) FROM "JobPreferences" WHERE "alertFrequency" = 'weekly')::int AS weekly,
                (SELECT count(*) FROM "JobPreferences" WHERE "alertFrequency" = 'off')::int AS off`,
     ]);
-    const [bySource, byLanguage] = await Promise.all([
+    const weekAgo = daysAgo(7);
+    const [bySource, byLanguage, [alerts], topSaved] = await Promise.all([
       prisma.job.groupBy({ by: ["source"], where: { closedAt: null }, _count: { _all: true } }),
       prisma.job.groupBy({ by: ["language"], where: { closedAt: null }, _count: { _all: true } }),
+      // Job alert emails in the last 7 days, and the last one sent.
+      prisma.$queryRaw<{ sent: number; failed: number; skipped: number; lastSentAt: Date | null }[]>`
+        SELECT count(*) FILTER (WHERE status = 'sent' AND "createdAt" >= ${weekAgo})::int AS sent,
+               count(*) FILTER (WHERE status = 'failed' AND "createdAt" >= ${weekAgo})::int AS failed,
+               count(*) FILTER (WHERE status = 'skipped' AND "createdAt" >= ${weekAgo})::int AS skipped,
+               max("createdAt") FILTER (WHERE status = 'sent') AS "lastSentAt"
+        FROM "EmailLog" WHERE kind = 'job_alert'`,
+      // The jobs most people saved, open ones first: what people go for.
+      prisma.$queryRaw<{ id: string; title: string; companyName: string; closed: boolean; saves: number; applied: number }[]>`
+        SELECT j.id, j.title, j."companyName", j."closedAt" IS NOT NULL AS closed,
+               count(*)::int AS saves,
+               count(*) FILTER (WHERE s."appliedAt" IS NOT NULL OR s.status IN ('applied', 'interviewing', 'offer'))::int AS applied
+        FROM "SavedJob" s JOIN "Job" j ON j.id = s."jobId"
+        GROUP BY j.id
+        ORDER BY saves DESC, applied DESC
+        LIMIT 8`,
     ]);
     const { daily, weekly, off, ...rest } = usage;
     return reply.send({
@@ -59,6 +91,8 @@ export async function adminJobsRoutes(app: FastifyInstance) {
         byLanguage: byLanguage.map((l) => ({ language: l.language, open: l._count._all })).sort((a, b) => b.open - a.open),
         boards,
         usage: { ...rest, alerts: { daily, weekly, off } },
+        alertEmails: alerts,
+        topSaved,
       },
       error: null,
     });
@@ -92,6 +126,29 @@ export async function adminJobsRoutes(app: FastifyInstance) {
       },
       error: null,
     });
+  });
+
+  // Add an employer's board, and fetch it right away so a wrong slug shows at once.
+  app.post("/api/v1/admin/jobs/sources", { preHandler: requirePermission("settings:write") }, async (request, reply) => {
+    const body = parseOr400(addBody, request.body ?? {}, reply);
+    if (!body) return;
+    const slug = body.ats === "workday" ? body.slug : body.slug.toLowerCase();
+    const existing = await prisma.jobCompany.findUnique({ where: { ats_slug: { ats: body.ats, slug } }, select: { id: true, name: true } });
+    if (existing) return sendError(reply, 409, "ALREADY_EXISTS", `${existing.name} is already on the list`);
+    const board = await prisma.jobCompany.create({
+      data: { ats: body.ats, slug, name: body.name, lastFetchedAt: new Date() },
+      select: { id: true, ats: true, slug: true, name: true, failCount: true },
+    });
+    const result = await ingestCompany(board);
+    await audit(request, {
+      action: "jobs.source.add",
+      targetType: "JobCompany",
+      targetId: board.id,
+      summary: result.ok
+        ? `Added ${board.name} (${board.ats}/${slug}): ${result.inMarket} jobs in our market, +${result.created} new`
+        : `Added ${board.name} (${board.ats}/${slug}); the first fetch failed: ${result.error}`,
+    });
+    return reply.send({ data: { id: board.id, ...result }, error: null });
   });
 
   // Switch a board off (its jobs close) or back on (fetched on the next run).

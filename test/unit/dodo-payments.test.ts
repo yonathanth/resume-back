@@ -21,7 +21,7 @@ vi.mock("../../src/services/dodo/client", async (importOriginal) => ({
 }));
 
 const { fulfillOneTimePayment, reverseRefundedPayment } = await import("../../src/services/dodo/payment-fulfillment.service");
-const { cancelSubscriptionAtPeriodEnd, resumeSubscription, changeSubscriptionProduct, planChangeTiming } = await import("../../src/services/dodo/subscription.service");
+const { cancelSubscriptionAtPeriodEnd, resumeSubscription, changeSubscriptionProduct, planChangeTiming, isAllowedPlanChange } = await import("../../src/services/dodo/subscription.service");
 const { syncDodoCustomerEmail } = await import("../../src/services/dodo/customer-sync.service");
 
 const customer = { customer_id: "cus_1", email: "jo@example.com" };
@@ -130,6 +130,14 @@ describe("managing a subscription", () => {
   });
 
   it("only moving up to Pro happens now", () => {
+    expect(isAllowedPlanChange({ tier: "pro", period: "weekly" }, { tier: "pro", period: "monthly" }, false)).toBe(true);
+    expect(isAllowedPlanChange({ tier: "pro", period: "monthly" }, { tier: "pro", period: "quarterly" }, false)).toBe(true);
+    expect(isAllowedPlanChange({ tier: "pro", period: "quarterly" }, { tier: "pro", period: "monthly" }, false)).toBe(false);
+    expect(isAllowedPlanChange({ tier: "pro", period: "monthly" }, { tier: "pro", period: "monthly" }, false)).toBe(false);
+    expect(isAllowedPlanChange({ tier: "pro", period: "monthly" }, { tier: "pro", period: "monthly" }, true)).toBe(true);
+    expect(isAllowedPlanChange({ tier: "plus", period: "quarterly" }, { tier: "pro", period: "weekly" }, false)).toBe(true);
+    expect(isAllowedPlanChange({ tier: "pro", period: null }, { tier: "pro", period: "weekly" }, false)).toBe(true);
+    expect(isAllowedPlanChange({ tier: "pro", period: "weekly" }, { tier: "plus", period: "monthly" }, false)).toBe(false);
     expect(planChangeTiming("plus", "pro")).toBe("now");
     expect(planChangeTiming("pro", "plus")).toBe("renewal");
     expect(planChangeTiming("plus", "plus")).toBe("renewal");

@@ -90,6 +90,30 @@ export async function adminOverviewRoutes(app: FastifyInstance) {
       dodoRevenueWithTimeout(since, now),
     ]);
 
+    // Job search in the period, in one scan per table: how many people use matching and what they do with it.
+    const [jobs] = await prisma.$queryRaw<
+        {
+          openJobs: number;
+          matchingUsers: number;
+          newMatchingUsers: number;
+          fitsOpened: number;
+          saved: number;
+          applied: number;
+          coverLetters: number;
+          alertsSent: number;
+          alertsFailed: number;
+        }[]
+    >`
+        SELECT (SELECT count(*) FROM "Job" WHERE "closedAt" IS NULL)::int AS "openJobs",
+               (SELECT count(*) FROM "JobPreferences" WHERE "profileHash" IS NOT NULL)::int AS "matchingUsers",
+               (SELECT count(*) FROM "JobPreferences" WHERE "profileHash" IS NOT NULL AND "createdAt" >= ${since})::int AS "newMatchingUsers",
+               (SELECT count(*) FROM "JobMatch" WHERE "analyzedAt" >= ${since})::int AS "fitsOpened",
+               (SELECT count(*) FROM "SavedJob" WHERE "createdAt" >= ${since})::int AS saved,
+               (SELECT count(*) FROM "SavedJob" WHERE "appliedAt" >= ${since})::int AS applied,
+               (SELECT count(*) FROM "CoverLetter" WHERE "createdAt" >= ${since})::int AS "coverLetters",
+               (SELECT count(*) FROM "EmailLog" WHERE kind = 'job_alert' AND status = 'sent' AND "createdAt" >= ${since})::int AS "alertsSent",
+               (SELECT count(*) FROM "EmailLog" WHERE kind = 'job_alert' AND status = 'failed' AND "createdAt" >= ${since})::int AS "alertsFailed"`;
+
     const [recentUsers, recentPayments, webhookFailures, emailFailures, aiFailures, recentAudit] = await Promise.all([
       prisma.user.findMany({
         orderBy: { createdAt: "desc" },
@@ -168,6 +192,7 @@ export async function adminOverviewRoutes(app: FastifyInstance) {
           },
           usersWhoUsedFree: { create: freeExhausted[0], tailor: freeExhausted[1], improve: freeExhausted[2] },
         },
+        jobs: { source: "database", ...jobs },
         ai: {
           source: "tracked",
           trackingSince: firstAiEvent?.createdAt ?? null,

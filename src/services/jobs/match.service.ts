@@ -3,7 +3,7 @@ import { prisma } from "../../db/client";
 import { getAIProvider, type JobFitAnalysis } from "../ai";
 import { embedTexts, toVectorLiteral } from "../ai/embeddings";
 import { withAiUsageContext } from "../ai/usage";
-import { jobLevel, loadCandidate, SENIORITY_LEVELS, type CandidateProfile, type Seniority } from "./candidate";
+import { jobLevel, loadCandidate, SENIORITY_LEVELS, type CandidateProfile, type MatchingBasis, type Seniority } from "./candidate";
 import { htmlToText } from "./html";
 import { expandCountries } from "./jobs.service";
 
@@ -265,6 +265,8 @@ export interface MatchesState {
   /** needs_profile: nothing to match on yet; stale: should be refreshed; ready: up to date. */
   status: "needs_profile" | "stale" | "ready";
   matchedAt: Date | null;
+  /** What matching reads: a resume, a career profile (Pro), or only their job titles. Null with nothing to match on. */
+  basedOn: MatchingBasis | null;
 }
 
 /** Whether the stored matches are current. Cheap: no AI, no embedding. */
@@ -273,9 +275,9 @@ export async function matchesState(userId: string): Promise<MatchesState> {
     loadCandidate(userId),
     prisma.jobPreferences.findUnique({ where: { userId }, select: { profileHash: true, matchedAt: true } }),
   ]);
-  if (!candidate) return { status: "needs_profile", matchedAt: prefs?.matchedAt ?? null };
+  if (!candidate) return { status: "needs_profile", matchedAt: prefs?.matchedAt ?? null, basedOn: null };
   const fresh = prefs?.matchedAt && prefs.profileHash === candidate.hash && Date.now() - prefs.matchedAt.getTime() < MATCHES_STALE_AFTER_MS;
-  return { status: fresh ? "ready" : "stale", matchedAt: prefs?.matchedAt ?? null };
+  return { status: fresh ? "ready" : "stale", matchedAt: prefs?.matchedAt ?? null, basedOn: candidate.basedOn };
 }
 
 const MATCH_JOB_SELECT = {

@@ -1,5 +1,6 @@
-// The admin's Insights page: how new accounts get to a finished CV, and what
-// people tell us. Pure aggregation here (unit-tested); the queries live in
+// The admin's Insights page: how new accounts get to a finished CV and into
+// job search (matches, the tracker, cover letters), and what people tell us.
+// Pure aggregation here (unit-tested); the queries live in
 // routes/admin/insights.routes.ts.
 
 export interface CohortRow {
@@ -15,6 +16,15 @@ export interface CohortRow {
   hasCv: boolean;
   downloaded: boolean;
   returned: boolean;
+  /** Added a resume for job matching (their JobPreferences has a candidate profile). */
+  matching: boolean;
+  hasMatches: boolean;
+  /** Opened a job's full fit analysis. */
+  openedFit: boolean;
+  savedJob: boolean;
+  /** Marked a saved job applied (or further). */
+  applied: boolean;
+  coverLetter: boolean;
 }
 
 export interface FunnelStep {
@@ -31,6 +41,8 @@ export interface SegmentRow {
   onboarded: number;
   firstCv: number;
   downloaded: number;
+  /** Started job matching. */
+  matching: number;
   pro: number;
 }
 
@@ -57,6 +69,26 @@ export function buildFunnel(rows: CohortRow[], proIds: Set<string>, now: Date): 
   ];
 }
 
+/**
+ * The job search funnel for the same cohort: from signing up to a resume
+ * added for matching, matches, a fit opened, a job saved, an application and
+ * a cover letter. Each step is "of everyone who signed up", like buildFunnel.
+ */
+export function buildJobsFunnel(rows: CohortRow[], proIds: Set<string>): FunnelStep[] {
+  const total = rows.length;
+  const count = (pick: (r: CohortRow) => boolean) => rows.filter(pick).length;
+  return [
+    { key: "signed_up", label: "Signed up", count: total, of: total },
+    { key: "matching", label: "Added a resume for matching", count: count((r) => r.matching), of: total },
+    { key: "matches", label: "Got matches", count: count((r) => r.hasMatches), of: total },
+    { key: "fit", label: "Opened a job's fit", count: count((r) => r.openedFit), of: total },
+    { key: "saved", label: "Saved a job", count: count((r) => r.savedJob), of: total },
+    { key: "applied", label: "Marked a job applied", count: count((r) => r.applied), of: total },
+    { key: "cover_letter", label: "Wrote a cover letter", count: count((r) => r.coverLetter), of: total },
+    { key: "pro", label: "On Pro now", count: rows.filter((r) => proIds.has(r.id)).length, of: total },
+  ];
+}
+
 /** Activation split by one onboarding answer. Unanswered rows are grouped as "unknown". */
 export function buildSegments(
   rows: CohortRow[],
@@ -66,11 +98,12 @@ export function buildSegments(
   const groups = new Map<string, SegmentRow>();
   for (const row of rows) {
     const value = pick(row) ?? "unknown";
-    const group = groups.get(value) ?? { value, users: 0, onboarded: 0, firstCv: 0, downloaded: 0, pro: 0 };
+    const group = groups.get(value) ?? { value, users: 0, onboarded: 0, firstCv: 0, downloaded: 0, matching: 0, pro: 0 };
     group.users++;
     if (row.onboarded) group.onboarded++;
     if (row.hasCv) group.firstCv++;
     if (row.downloaded) group.downloaded++;
+    if (row.matching) group.matching++;
     if (proIds.has(row.id)) group.pro++;
     groups.set(value, group);
   }

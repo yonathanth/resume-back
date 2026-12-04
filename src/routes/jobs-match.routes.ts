@@ -51,6 +51,8 @@ const preferencesSchema = z.object({
     .nullable()
     .default(null),
   cvDocumentId: z.string().uuid().nullable().default(null),
+  // Pro: one of their career profiles to match on instead of a CV.
+  careerProfileId: z.string().uuid().nullable().default(null),
   // Daily needs Pro; a Free user who picks it gets weekly (see alerts.service).
   // Off until they choose: job alert emails are opt-in.
   alertFrequency: z.enum(ALERT_FREQUENCIES).default("off"),
@@ -100,10 +102,21 @@ function fullFitView(analysis: JobFitAnalysis) {
 export async function jobsMatchRoutes(app: FastifyInstance) {
   app.get("/api/v1/jobs/preferences", { preHandler: requireAuth }, async (request, reply) => {
     const userId = request.userId;
-    const [prefs, user, cvs, state] = await Promise.all([
+    const [prefs, user, cvs, profiles, state] = await Promise.all([
       prisma.jobPreferences.findUnique({
         where: { userId },
-        select: { targetTitles: true, countries: true, workplaceTypes: true, employmentTypes: true, seniority: true, salaryMin: true, salaryCurrency: true, cvDocumentId: true, alertFrequency: true },
+        select: {
+          targetTitles: true,
+          countries: true,
+          workplaceTypes: true,
+          employmentTypes: true,
+          seniority: true,
+          salaryMin: true,
+          salaryCurrency: true,
+          cvDocumentId: true,
+          careerProfileId: true,
+          alertFrequency: true,
+        },
       }),
       prisma.user.findUnique({ where: { id: userId }, select: { professions: true, occupationTitle: true } }),
       prisma.cVDocument.findMany({
@@ -112,6 +125,8 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
         take: 20,
         select: { id: true, title: true, content: true, updatedAt: true },
       }),
+      // Career profiles they can match on (Pro); listed on every plan so Free sees what Pro adds.
+      prisma.careerProfile.findMany({ where: { userId }, orderBy: { updatedAt: "desc" }, take: 20, select: { id: true, title: true, updatedAt: true } }),
       matchesState(userId),
     ]);
     const defaults = preferencesSchema.parse({});
@@ -127,6 +142,7 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
             const personal = ((cv.content ?? {}) as { personal?: { title?: unknown } }).personal;
             return { id: cv.id, title: cv.title, headline: typeof personal?.title === "string" ? personal.title : null, updatedAt: cv.updatedAt };
           }),
+        careerProfiles: profiles,
         matches: state,
       },
       error: null,
@@ -142,6 +158,11 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
     if (data.cvDocumentId) {
       const owned = await prisma.cVDocument.findFirst({ where: { id: data.cvDocumentId, userId: request.userId }, select: { id: true } });
       if (!owned) return sendError(reply, 404, "NOT_FOUND", "CV not found");
+    }
+    if (data.careerProfileId) {
+      const owned = await prisma.careerProfile.findFirst({ where: { id: data.careerProfileId, userId: request.userId }, select: { id: true } });
+      if (!owned) return sendError(reply, 404, "NOT_FOUND", "Career profile not found");
+      if (!(await hasJobsPro(request.userId))) return sendJobsProRequired(reply, "Matching on a career profile is part of Pro.");
     }
     await prisma.jobPreferences.upsert({ where: { userId: request.userId }, create: { userId: request.userId, ...data }, update: data });
     return reply.send({ data: { preferences: data, matches: await matchesState(request.userId) }, error: null });

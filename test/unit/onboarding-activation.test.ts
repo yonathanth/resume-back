@@ -5,6 +5,7 @@ import { feedbackSchema } from "../../src/services/feedback.service";
 import {
   RETENTION_ELIGIBLE_AFTER_MS,
   buildFunnel,
+  buildJobsFunnel,
   buildSegments,
   ratingSummary,
   topAttribution,
@@ -164,6 +165,12 @@ describe("insights aggregation", () => {
     hasCv: false,
     downloaded: false,
     returned: false,
+    matching: false,
+    hasMatches: false,
+    openedFit: false,
+    savedJob: false,
+    applied: false,
+    coverLetter: false,
     ...overrides,
   });
 
@@ -184,9 +191,27 @@ describe("insights aggregation", () => {
     expect(funnel.pro.count).toBe(1);
   });
 
+  it("counts the job search funnel over the whole cohort", () => {
+    const rows = [
+      row({ id: "a", matching: true, hasMatches: true, openedFit: true, savedJob: true, applied: true, coverLetter: true }),
+      row({ id: "b", matching: true, hasMatches: true, savedJob: true }),
+      row({ id: "c", matching: true }),
+      row({ id: "d" }),
+    ];
+    const funnel = Object.fromEntries(buildJobsFunnel(rows, new Set(["a", "d"])).map((s) => [s.key, s]));
+    expect(funnel.signed_up).toMatchObject({ count: 4, of: 4 });
+    expect(funnel.matching.count).toBe(3);
+    expect(funnel.matches.count).toBe(2);
+    expect(funnel.fit.count).toBe(1);
+    expect(funnel.saved.count).toBe(2);
+    expect(funnel.applied.count).toBe(1);
+    expect(funnel.cover_letter.count).toBe(1);
+    expect(funnel.pro).toMatchObject({ count: 2, of: 4 });
+  });
+
   it("splits activation by an answer, unanswered last", () => {
     const rows = [
-      row({ id: "1", signupIntent: "improve", hasCv: true }),
+      row({ id: "1", signupIntent: "improve", hasCv: true, matching: true }),
       row({ id: "2", signupIntent: "improve" }),
       row({ id: "3", signupIntent: null }),
       row({ id: "4", signupIntent: null }),
@@ -195,7 +220,7 @@ describe("insights aggregation", () => {
     ];
     const segments = buildSegments(rows, new Set(["6"]), (r) => r.signupIntent);
     expect(segments.map((s) => s.value)).toEqual(["improve", "create", "unknown"]);
-    expect(segments[0]).toMatchObject({ users: 2, firstCv: 1 });
+    expect(segments[0]).toMatchObject({ users: 2, firstCv: 1, matching: 1 });
     expect(segments[1]).toMatchObject({ users: 1, downloaded: 1, pro: 1 });
   });
 

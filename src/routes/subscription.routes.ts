@@ -5,6 +5,10 @@ import { requireAuth } from "../middleware/auth.middleware";
 import { sendError } from "../utils/http-error";
 import { changePlanSchema, checkoutSchema } from "../schemas/subscription.schema";
 import { applySubscriptionSnapshot } from "../services/dodo/subscription-sync.service";
+import { CheckoutReturnError, confirmCheckoutReturn } from "../services/dodo/checkout-return.service";
+import { takeRateLimit } from "../utils/rate-limit";
+import { FREE_COVER_LETTERS } from "../services/billing/plans";
+import { z } from "zod";
 import { createCheckoutUrl, DodoCheckoutError } from "../services/dodo/checkout.service";
 import { DodoNotConfiguredError } from "../services/dodo/client";
 import { findSubscriptionByProductId, getSubscriptionPlan } from "../services/billing/plans";
@@ -12,6 +16,7 @@ import {
   cancelSubscriptionAtPeriodEnd,
   changeSubscriptionProduct,
   getScheduledChange,
+  isAllowedPlanChange,
   planChangeTiming,
   previewUpgradeCharge,
   resumeSubscription,
@@ -51,6 +56,8 @@ async function toStatusResponse(user: User) {
     freeCreateUsed: entitlement.freeCreateUsed,
     freeTailorUsed: entitlement.freeTailorUsed,
     freeImproveUsed: entitlement.freeImproveUsed,
+    // Free's one cover letter (paid plans write as many as they like): still there to use?
+    freeCoverLetterLeft: !access.isPaid && user.freeCoverLetterUses < FREE_COVER_LETTERS,
     subscriptionStatus: user.subscriptionStatus,
     subscriptionProvider: user.subscriptionProvider,
     // The plan's billing period ("weekly" | "monthly" | "quarterly" |
@@ -227,7 +234,11 @@ export async function subscriptionRoutes(app: FastifyInstance) {
     if (!planDef.productId) {
       return sendError(reply, 503, "PLAN_NOT_CONFIGURED", `The ${planDef.label} plan isn't available yet. Please try another plan.`);
     }
-    const timing = planChangeTiming(findSubscriptionByProductId(user.dodoProductId)?.tier ?? "plus", parsed.data.tier);
+    const currentPlan = findSubscriptionByProductId(user.dodoProductId);
+    if (!isAllowedPlanChange({ tier: currentPlan?.tier ?? "plus", period: currentPlan?.period ?? null }, parsed.data, user.subscriptionCancelAtPeriodEnd)) {
+      return sendError(reply, 400, "DOWNGRADE_NOT_ALLOWED", "You can only move up to a longer plan. To pay less often, cancel and choose again when your plan ends.");
+    }
+    const timing = planChangeTiming(currentPlan?.tier ?? "plus", parsed.data.tier);
     try {
       if (timing === "now") {
         const charge = await previewUpgradeCharge(user.dodoSubscriptionId, planDef.productId);
@@ -250,6 +261,33 @@ export async function subscriptionRoutes(app: FastifyInstance) {
   });
 
   // The plan change waiting for the next renewal, if any (read from Dodo; shown on the plans page).
+  // Back from checkout: apply the subscription / payment the return URL names,
+  // read from Dodo's API, without waiting for the webhook (see checkout-return.service).
+  const returnBody = z.object({
+    subscriptionId: z.string().regex(/^sub_[A-Za-z0-9]+$/).optional(),
+    paymentId: z.string().regex(/^pay_[A-Za-z0-9]+$/).optional(),
+  });
+  app.post("/api/v1/subscriptions/confirm-return", { preHandler: requireAuth }, async (request, reply) => {
+    const parsed = returnBody.safeParse(request.body ?? {});
+    if (!parsed.success) return sendError(reply, 400, "VALIDATION_ERROR", "Invalid checkout ids");
+    const limited = await takeRateLimit([`checkout-return:${request.userId}`], [{ ms: 60 * 60_000, max: 30 }]);
+    if (!limited.ok) return sendError(reply, 429, "RATE_LIMITED", "Please wait a moment and refresh.");
+    const user = await prisma.user.findUnique({ where: { id: request.userId } });
+    if (!user) return sendError(reply, 404, "USER_NOT_FOUND", "User not found");
+    try {
+      const applied = await confirmCheckoutReturn(user, parsed.data);
+      const fresh = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+      return reply.send({ data: { applied, status: await toStatusResponse(fresh) }, error: null });
+    } catch (err) {
+      if (err instanceof DodoNotConfiguredError) return sendError(reply, 503, "PAYMENTS_NOT_CONFIGURED", "Payments aren't available right now.");
+      if (err instanceof CheckoutReturnError) {
+        request.log.warn({ err }, "Confirming a checkout return from Dodo failed");
+        return sendError(reply, 502, "CONFIRM_FAILED", "Couldn't confirm the payment yet. It shows up as soon as Dodo tells us.");
+      }
+      throw err;
+    }
+  });
+
   app.get("/api/v1/subscriptions/scheduled-change", { preHandler: requireAuth }, async (request, reply) => {
     const user = await prisma.user.findUnique({ where: { id: request.userId } });
     if (!user?.dodoSubscriptionId || user.subscriptionProvider !== "DODO" || !hasActiveProAccess(user)) {
@@ -290,7 +328,11 @@ export async function subscriptionRoutes(app: FastifyInstance) {
       return reply.send({ data: await toStatusResponse(user), error: null });
     }
 
-    const timing = planChangeTiming(findSubscriptionByProductId(user.dodoProductId)?.tier ?? "plus", parsed.data.tier);
+    const currentPlan = findSubscriptionByProductId(user.dodoProductId);
+    if (!isAllowedPlanChange({ tier: currentPlan?.tier ?? "plus", period: currentPlan?.period ?? null }, parsed.data, user.subscriptionCancelAtPeriodEnd)) {
+      return sendError(reply, 400, "DOWNGRADE_NOT_ALLOWED", "You can only move up to a longer plan. To pay less often, cancel and choose again when your plan ends.");
+    }
+    const timing = planChangeTiming(currentPlan?.tier ?? "plus", parsed.data.tier);
     try {
       const updated = await changeSubscriptionProduct(
         user.dodoSubscriptionId,

@@ -12,6 +12,9 @@ import { sendPasswordResetEmail } from "../../services/passwordReset.service";
 import { deleteUserAccount, hasRenewingSubscription } from "../../services/accountDeletion.service";
 import { billingProUserFilter, freeUserFilter, grantOnlyProUserFilter, proUserFilter } from "../../services/notification.service";
 import { isAdminRole } from "../../services/admin/permissions";
+import { NoCandidateProfileError, refreshMatches } from "../../services/jobs/match.service";
+import { ALERT_FREQUENCIES } from "../../services/jobs/alerts.service";
+import { EmbeddingsUnavailableError } from "../../services/ai/embeddings";
 import { audit, isoDate, paged, pageArgs, paginationSchema, parseOr400, reasonSchema, uuidParam } from "./helpers";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,6 +35,10 @@ const reasonBody = z.object({ reason: reasonSchema });
 const optionalReasonBody = z.object({ reason: z.string().trim().max(500).optional() });
 const usageResetBody = z.object({ flows: z.array(z.enum(FLOW_TYPES)).min(1), reason: reasonSchema });
 const deleteBody = z.object({ confirmEmail: z.string().trim().min(1), reason: reasonSchema });
+const alertsBody = z.object({ frequency: z.enum(ALERT_FREQUENCIES), reason: reasonSchema });
+
+/** A job as the admin's user page lists it. */
+const JOB_BRIEF = { select: { id: true, title: true, companyName: true, locationText: true, closedAt: true } } as const;
 
 const USER_LIST_SELECT = {
   id: true,
@@ -162,7 +169,7 @@ export async function adminUserRoutes(app: FastifyInstance) {
     });
     if (!user) return sendError(reply, 404, "USER_NOT_FOUND", "User not found");
 
-    const [settings, cvStats, importCount, activeSessions, payments, aiEvents, aiTotals, emails, auditEntries] = await Promise.all([
+    const [settings, cvStats, importCount, activeSessions, payments, aiEvents, aiTotals, emails, auditEntries, jobPrefs, matchStats, savedByStatus, coverLetters, topMatches, savedJobs] = await Promise.all([
       getSettings(),
       prisma.cVDocument.groupBy({ by: ["source"], where: { userId: user.id }, _count: { _all: true } }),
       prisma.cVImport.count({ where: { userId: user.id } }),
@@ -172,6 +179,40 @@ export async function adminUserRoutes(app: FastifyInstance) {
       prisma.aiUsageEvent.groupBy({ by: ["status"], where: { userId: user.id }, _count: { _all: true }, _sum: { totalTokens: true } }),
       prisma.emailLog.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 15 }),
       prisma.adminAuditLog.findMany({ where: { targetType: "user", targetId: user.id }, orderBy: { createdAt: "desc" }, take: 30 }),
+      // Job search: what they're after, their matches, their tracker and cover letters.
+      prisma.jobPreferences.findUnique({
+        where: { userId: user.id },
+        select: {
+          targetTitles: true,
+          countries: true,
+          workplaceTypes: true,
+          employmentTypes: true,
+          seniority: true,
+          salaryMin: true,
+          salaryCurrency: true,
+          cvDocumentId: true,
+          profileHash: true,
+          matchedAt: true,
+          alertFrequency: true,
+          alertsSentAt: true,
+          createdAt: true,
+        },
+      }),
+      prisma.jobMatch.aggregate({ where: { userId: user.id }, _count: { _all: true, analyzedAt: true } }),
+      prisma.savedJob.groupBy({ by: ["status"], where: { userId: user.id }, _count: { _all: true } }),
+      prisma.coverLetter.count({ where: { userId: user.id } }),
+      prisma.jobMatch.findMany({
+        where: { userId: user.id },
+        orderBy: { score: "desc" },
+        take: 8,
+        select: { score: true, reason: true, analyzedAt: true, job: JOB_BRIEF },
+      }),
+      prisma.savedJob.findMany({
+        where: { userId: user.id },
+        orderBy: { updatedAt: "desc" },
+        take: 15,
+        select: { status: true, appliedAt: true, updatedAt: true, note: true, job: JOB_BRIEF },
+      }),
     ]);
 
     const access = computeAccess(user, user.entitlements, settings, now);
@@ -249,9 +290,65 @@ export async function adminUserRoutes(app: FastifyInstance) {
         },
         emails,
         audit: auditEntries,
+        jobs: {
+          preferences: jobPrefs ? { ...jobPrefs, profileHash: undefined, matching: Boolean(jobPrefs.profileHash) } : null,
+          matches: matchStats._count._all,
+          fitsOpened: matchStats._count.analyzedAt,
+          savedByStatus: Object.fromEntries(savedByStatus.map((s) => [s.status, s._count._all])),
+          coverLetters,
+          topMatches,
+          saved: savedJobs,
+        },
       },
       error: null,
     });
+  });
+
+  // Works their job matches out again (after a fix to matching, or when they
+  // report odd matches). One embedding and one AI ranking call, as when they
+  // refresh it themselves, without their hourly limit.
+  app.post("/api/v1/admin/users/:id/jobs/refresh-matches", { preHandler: requirePermission("users:write") }, async (request, reply) => {
+    const params = parseOr400(uuidParam, request.params, reply);
+    const body = params && parseOr400(optionalReasonBody, request.body ?? {}, reply);
+    if (!params || !body) return;
+    const target = await loadTarget(params.id);
+    if (!target.ok) return sendError(reply, target.error.status, target.error.code, target.error.message);
+    try {
+      const result = await refreshMatches(target.user.id);
+      await audit(request, {
+        action: "user.jobs.refresh_matches",
+        targetType: "user",
+        targetId: target.user.id,
+        summary: body.reason || `Refreshed job matches: ${result.matched} matches${result.aiRanked ? "" : " (not AI-ranked)"}`,
+        metadata: { email: target.user.email, ...result },
+      });
+      return reply.send({ data: result, error: null });
+    } catch (err) {
+      if (err instanceof NoCandidateProfileError) return sendError(reply, 409, "NEEDS_PROFILE", "This user hasn't added a resume for job matching yet.");
+      if (err instanceof EmbeddingsUnavailableError) return sendError(reply, 503, "MATCHING_UNAVAILABLE", "Job matching isn't available right now.");
+      throw err;
+    }
+  });
+
+  // Change how often they get job alert emails (e.g. when they ask by email
+  // to stop them). Daily only takes effect while they're on Pro.
+  app.post("/api/v1/admin/users/:id/jobs/alerts", { preHandler: requirePermission("users:write") }, async (request, reply) => {
+    const params = parseOr400(uuidParam, request.params, reply);
+    const body = params && parseOr400(alertsBody, request.body, reply);
+    if (!params || !body) return;
+    const target = await loadTarget(params.id);
+    if (!target.ok) return sendError(reply, target.error.status, target.error.code, target.error.message);
+    const prefs = await prisma.jobPreferences.findUnique({ where: { userId: target.user.id }, select: { alertFrequency: true } });
+    if (!prefs) return sendError(reply, 409, "NO_JOB_PREFERENCES", "This user hasn't set up job search yet.");
+    await prisma.jobPreferences.update({ where: { userId: target.user.id }, data: { alertFrequency: body.frequency } });
+    await audit(request, {
+      action: "user.jobs.alerts",
+      targetType: "user",
+      targetId: target.user.id,
+      summary: body.reason,
+      metadata: { email: target.user.email, before: { alertFrequency: prefs.alertFrequency }, after: { alertFrequency: body.frequency } },
+    });
+    return reply.send({ data: { success: true }, error: null });
   });
 
   app.post("/api/v1/admin/users/:id/verify-email", { preHandler: requirePermission("users:write") }, async (request, reply) => {

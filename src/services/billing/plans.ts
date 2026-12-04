@@ -34,6 +34,9 @@ export const SUBSCRIPTION_PRICES: Record<PaidTier, Record<BillingPeriod, number>
 
 /** The tiers on sale. Checkout and plan changes only accept these. */
 export const SOLD_TIERS = ["pro"] as const;
+
+/** Cover letters Free can write, ever: one, to see what Pro's letters are like. */
+export const FREE_COVER_LETTERS = 1;
 export function isSoldTier(tier: PaidTier): boolean {
   return (SOLD_TIERS as readonly string[]).includes(tier);
 }

@@ -6,7 +6,8 @@ import { withAiUsageContext } from "../ai/usage";
 import { cvPlainText } from "../score/score.service";
 import { htmlToText } from "./html";
 
-// Cover letters for a job, written from one of the user's CVs (Pro). The AI
+// Cover letters for a job, written from one of the user's CVs (Pro): a
+// listed job, or one they pasted (a job found elsewhere). The AI
 // is told to sound like a person (see COVER_LETTER_SYSTEM_PROMPT); a draft
 // that still has template / AI tells is sent back once with what to fix.
 
@@ -62,9 +63,37 @@ async function sourceCv(userId: string, cvDocumentId?: string | null) {
   return cv;
 }
 
-export async function generateCoverLetter(userId: string, jobId: string, opts: { cvDocumentId?: string | null; notes?: string }) {
+/** A job they found elsewhere, pasted in. Title and company are optional: the AI reads them from the posting when missing. */
+export interface PastedJob {
+  title?: string;
+  companyName?: string;
+  description: string;
+}
+
+/** The job a letter is for, as the writer needs it, and how it's stored on the letter. */
+async function letterJob(target: { jobId: string } | { pasted: PastedJob }) {
+  if ("jobId" in target) {
+    const job = await prisma.job.findUnique({ where: { id: target.jobId }, select: { id: true, title: true, companyName: true, locationText: true, descriptionHtml: true } });
+    if (!job) return null;
+    return {
+      forWriter: { title: job.title, company: job.companyName, location: job.locationText ?? "", description: htmlToText(job.descriptionHtml).slice(0, JOB_DESCRIPTION_CHARS) },
+      stored: { jobId: job.id },
+    };
+  }
+  const { title, companyName, description } = target.pasted;
+  return {
+    forWriter: { title: title?.trim() || "", company: companyName?.trim() || "", location: "", description: description.trim().slice(0, JOB_DESCRIPTION_CHARS) },
+    stored: { jobTitle: title?.trim() || null, companyName: companyName?.trim() || null, jobDescription: description.trim() },
+  };
+}
+
+export async function generateCoverLetter(
+  userId: string,
+  target: { jobId: string } | { pasted: PastedJob },
+  opts: { cvDocumentId?: string | null; notes?: string },
+) {
   const [job, user, cv] = await Promise.all([
-    prisma.job.findUnique({ where: { id: jobId }, select: { id: true, title: true, companyName: true, locationText: true, descriptionHtml: true } }),
+    letterJob(target),
     prisma.user.findUnique({ where: { id: userId }, select: { firstName: true, lastName: true, fullName: true } }),
     sourceCv(userId, opts.cvDocumentId),
   ]);
@@ -79,7 +108,7 @@ export async function generateCoverLetter(userId: string, jobId: string, opts: {
   const input = {
     cvText: cvPlainText(cv.content),
     candidateName,
-    job: { title: job.title, company: job.companyName, location: job.locationText ?? "", description: htmlToText(job.descriptionHtml).slice(0, JOB_DESCRIPTION_CHARS) },
+    job: job.forWriter,
     notes: opts.notes?.trim() || undefined,
   };
   let letter = await withAiUsageContext({ userId, flowType: "jobs" }, () => getAIProvider().writeCoverLetter(input));
@@ -93,12 +122,21 @@ export async function generateCoverLetter(userId: string, jobId: string, opts: {
   }
 
   return prisma.coverLetter.create({
-    data: { userId, jobId, cvDocumentId: cv.id, content: letter },
+    data: { userId, ...job.stored, cvDocumentId: cv.id, content: letter },
     select: COVER_LETTER_SELECT,
   });
 }
 
-export const COVER_LETTER_SELECT = { id: true, jobId: true, cvDocumentId: true, content: true, createdAt: true, updatedAt: true } as const;
+export const COVER_LETTER_SELECT = {
+  id: true,
+  jobId: true,
+  jobTitle: true,
+  companyName: true,
+  cvDocumentId: true,
+  content: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 
 /** A simple, print-ready page for the PDF download. */
 export function coverLetterHtml(content: string): string {

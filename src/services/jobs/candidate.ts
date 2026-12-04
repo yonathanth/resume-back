@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { prisma } from "../../db/client";
 import { cvPlainText } from "../score/score.service";
+import { resolveAccess } from "../access.service";
+import { profileContentToCvContent, readProfileContent } from "../profileContent.service";
 import { cvLanguages, detectLanguage } from "./language";
 
-// The candidate side of job matching: who the user is (their CV) and what
-// they want (JobPreferences), as one text for the embedding and the AI.
+// The candidate side of job matching: who the user is (their CV, or on Pro
+// a career profile they chose) and what they want (JobPreferences), as one
+// text for the embedding and the AI.
 
 export const SENIORITY_LEVELS = ["entry", "mid", "senior", "lead", "executive"] as const;
 export type Seniority = (typeof SENIORITY_LEVELS)[number];
@@ -74,9 +77,15 @@ export interface CandidateProfile {
   seniority: Seniority | null;
   targetTitles: string[];
   cvDocumentId: string | null;
+  /** The career profile matched on instead of a CV (Pro), when there is one. */
+  careerProfileId: string | null;
+  /** What the matches read: a resume, a career profile, or only job titles (poor matches: worth asking for a resume). */
+  basedOn: MatchingBasis;
   /** Languages they can work in (ISO 639-1): English, those their CV lists, and the one it's written in. */
   languages: string[];
 }
+
+export type MatchingBasis = "resume" | "profile" | "titles";
 
 export function buildCandidateText(opts: { targetTitles: string[]; seniority: Seniority | null; years: number | null; cvText: string }): string {
   const lines: string[] = [];
@@ -113,6 +122,21 @@ async function matchingCv(userId: string, chosenId: string | null) {
 }
 
 /**
+ * The career profile chosen for matching, as CV content: only on a paid plan
+ * (it's a Pro feature) and while the profile still exists and has content.
+ */
+async function matchingProfile(userId: string, profileId: string | null) {
+  if (!profileId) return null;
+  const [profile, access] = await Promise.all([
+    prisma.careerProfile.findFirst({ where: { id: profileId, userId }, select: { id: true, content: true } }),
+    resolveAccess(userId),
+  ]);
+  if (!profile || !access?.isPaid) return null;
+  const content = profileContentToCvContent(readProfileContent(profile.content));
+  return cvPlainText(content).length > 80 ? { id: profile.id, content } : null;
+}
+
+/**
  * Builds the user's candidate profile, or null when there's nothing to match
  * on yet (no CV and no target titles).
  */
@@ -122,8 +146,9 @@ export async function loadCandidate(userId: string): Promise<CandidateProfile | 
     prisma.jobPreferences.findUnique({ where: { userId } }),
   ]);
   if (!user) return null;
-  const cv = await matchingCv(userId, prefs?.cvDocumentId ?? null);
-  const content = (cv?.content ?? {}) as Record<string, unknown>;
+  const profile = await matchingProfile(userId, prefs?.careerProfileId ?? null);
+  const cv = profile ? null : await matchingCv(userId, prefs?.cvDocumentId ?? null);
+  const content = ((profile ?? cv)?.content ?? {}) as Record<string, unknown>;
   const targetTitles = prefs?.targetTitles.length
     ? prefs.targetTitles
     : user.professions.length
@@ -131,7 +156,7 @@ export async function loadCandidate(userId: string): Promise<CandidateProfile | 
       : user.occupationTitle
         ? [user.occupationTitle]
         : [];
-  const cvText = cv ? cvPlainText(content) : "";
+  const cvText = profile || cv ? cvPlainText(content) : "";
   if (!cvText && targetTitles.length === 0) return null;
 
   const years = yearsOfExperience(content.experience);
@@ -143,5 +168,6 @@ export async function loadCandidate(userId: string): Promise<CandidateProfile | 
     ? [prefs.countries, prefs.workplaceTypes, prefs.employmentTypes, prefs.salaryMin, prefs.salaryCurrency, languages]
     : [languages];
   const hash = createHash("sha256").update(JSON.stringify([text, filters])).digest("hex").slice(0, 32);
-  return { text, hash, seniority, targetTitles, cvDocumentId: cv?.id ?? null, languages };
+  const basedOn: MatchingBasis = profile ? "profile" : cv ? "resume" : "titles";
+  return { text, hash, seniority, targetTitles, cvDocumentId: cv?.id ?? null, careerProfileId: profile?.id ?? null, basedOn, languages };
 }
