@@ -2,10 +2,15 @@ import OpenAI from "openai";
 import type {
   AIGenerateInput,
   AIProvider,
+  CoverLetterInput,
+  JobFitAnalysis,
+  JobFitInput,
   JobRequirements,
   PolishCvInput,
   PolishCvResult,
   PolishSummaryInput,
+  RankedJob,
+  RankJobsInput,
   ReviewCvInput,
   ReviewTip,
   RoleMatch,
@@ -77,6 +82,64 @@ Respond with a single compact JSON object with ONLY the keys for the parts you w
 // the JSON body, which can take noticeably longer than a plain completion —
 // especially for a long resume/CV. 15s was cutting some of these off
 // mid-generation.
+const JOB_RANK_SYSTEM_PROMPT = `You are a recruiter matching one candidate to job openings. You get the CANDIDATE (target roles, level, CV) and numbered JOBS (title, company, location, an excerpt of the posting).
+Score how well each job fits the candidate from 0 to 100:
+- 85-100: they meet nearly everything and the level is right; a strong application.
+- 65-84: a good fit with a gap or two.
+- 40-64: related, but missing important requirements or at the wrong level.
+- 0-39: a different profession or far off in level.
+Judge only from what the texts say. Do not reward a job for sharing buzzwords if the actual work differs. A job clearly above or below the candidate's level scores lower.
+If the candidate has no CV, you only know the roles they want: judge how close each job is to those roles, and word reasons about the job ("This role is close to the X roles you want"), never "You are" or "You have".
+For each job give one short reason (at most 20 words) addressed to the candidate ("You ..."), naming the concrete overlap or the main gap.
+Respond with a single JSON object: {"jobs":[{"index":<number>,"score":<number>,"reason":"..."}]} covering every job. No other text.`;
+
+const JOB_FIT_SYSTEM_PROMPT = `You are a recruiter telling a candidate how well they fit one job. You get the CANDIDATE (target roles, level, CV) and the JOB posting.
+Return a single JSON object:
+{"score":<0-100>,"summary":"<2 sentences to the candidate: overall fit and the deciding factor>","strengths":["<requirement they meet, with the evidence from their CV>"],"gaps":["<requirement they don't show, and how much it matters>"],"matchedKeywords":["<skill or term from the posting their CV shows>"],"missingKeywords":["<skill or term from the posting their CV lacks>"]}
+If the candidate has no CV, you only know the roles they want: list no strengths, say in the summary that adding a CV would show the real fit, and put the job's main requirements under gaps as things to show on a CV.
+Rules: up to 5 strengths and 5 gaps, each under 25 words. Up to 15 keywords each, short (1-3 words), as written in the posting. Only count something as a strength when the CV actually shows it; never assume. Score: 85+ meets nearly everything at the right level, 65-84 good with gaps, 40-64 notable gaps, under 40 a poor fit. No other text.`;
+
+const COVER_LETTER_SYSTEM_PROMPT = `You write cover letters that read like a capable person wrote them on a good day: plain, specific and warm, never like a template or an AI.
+
+FACTS
+- Everything you say about the candidate must come from their CV. Never invent employers, numbers, tools, degrees, motives or anecdotes. If the CV doesn't show something the job asks for, don't claim it; you may say they're keen to learn it only if that fits naturally.
+- Use details from the job posting (the team, the product, a responsibility, a requirement) so the letter could only have been written for this job.
+
+SHAPE
+- 180 to 300 words (shorter when the CV has little to say; never pad). Three or four short paragraphs. No addresses, dates, subject line or headings.
+- Start with "Dear Hiring Team," (or "Dear {Company} team,") on its own line. End with "Best regards," and the candidate's name on the next line.
+- Paragraph 1: what role, and one concrete reason they fit, in their own plain words.
+- Middle: two or three pieces of evidence from the CV matched to what the job needs, with numbers where the CV has them.
+- Last: a short close that says something real (what they'd like to work on first, or why this team), then a plain line such as "I'd be glad to talk." No begging, no stock closing line.
+
+VOICE
+- First person, natural, like speaking to a respected colleague. Contractions are fine (I've, I'm).
+- Vary sentence length; some short sentences. Prefer concrete verbs over adjectives.
+- Never use these or anything like them: "I am writing to express", "I am thrilled", "I am excited to apply", "passionate", "leverage", "synergy", "dynamic", "fast-paced", "cutting-edge", "seamless", "delve", "tapestry", "testament", "spearheaded", "proven track record", "results-driven", "team player", "go-getter", "hit the ground running", "make a meaningful impact", "align with your values", "I am confident that", "In today's", "Furthermore", "Moreover", "Additionally", "I look forward to discussing", "well-prepared to", "well-positioned to", "eager to contribute", "valuable addition".
+- No em dashes. No exclamation marks. No bullet points. No emoji.
+
+Return a single JSON object: {"letter":"<the letter, paragraphs separated by blank lines>"}. No other text.`;
+
+// Tells that a draft slipped into template / AI voice; one is enough to ask again.
+export const COVER_LETTER_TELLS = [
+  /i(['’]m| am) writing to/i,
+  /\b(thrilled|passionate|synergy|leverag(e|ing)|cutting-edge|seamless(ly)?|delve|tapestry|testament|spearhead(ed)?|results-driven|go-getter)\b/i,
+  /proven track record|fast-paced|team player|hit the ground running|meaningful impact|i am confident that|in today's/i,
+  /\b(furthermore|moreover|additionally),/i,
+  /i look forward to (discussing|the opportunity|hearing|speaking)|well[- ](prepared|positioned|suited) to|eager to contribute|valuable addition/i,
+];
+
+/** Light clean-up the prompt asks for anyway: no em dashes, no exclamation marks, tidy spacing. */
+export function tidyCoverLetter(text: string): string {
+  return text
+    .replace(/\s*[—–]\s*/g, ", ")
+    .replace(/!/g, ".")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 const REQUEST_TIMEOUT_MS = 45_000;
 // Role matching sits in the user's path at the end of a flow — fail fast and
 // fall back to the deterministic match rather than keep them waiting.
@@ -409,5 +472,65 @@ export class OpenAICompatibleProvider implements AIProvider {
         .filter((r) => wanted.has(r.index) && r.bullets.length > 0);
     }
     return result;
+  }
+
+  async rankJobs(input: RankJobsInput): Promise<RankedJob[]> {
+    const jobs = input.jobs
+      .map((j) => `[${j.index}] ${j.title} — ${j.company}${j.location ? ` (${j.location})` : ""}\n${j.excerpt}`)
+      .join("\n\n");
+    const parsed = await this.jsonCall("job_rank", JOB_RANK_SYSTEM_PROMPT, `CANDIDATE:\n${input.candidate}\n\nJOBS:\n${jobs}`, {
+      temperature: 0,
+      maxTokens: 4000,
+    });
+    const wanted = new Set(input.jobs.map((j) => j.index));
+    const seen = new Set<number>();
+    const ranked: RankedJob[] = [];
+    for (const item of Array.isArray(parsed.jobs) ? parsed.jobs : []) {
+      const j = (item ?? {}) as { index?: unknown; score?: unknown; reason?: unknown };
+      const index = Number(j.index);
+      const score = Number(j.score);
+      if (!wanted.has(index) || seen.has(index) || !Number.isFinite(score)) continue;
+      seen.add(index);
+      ranked.push({
+        index,
+        score: Math.max(0, Math.min(100, Math.round(score))),
+        reason: typeof j.reason === "string" ? j.reason.trim().slice(0, 240) : "",
+      });
+    }
+    return ranked;
+  }
+
+  async writeCoverLetter(input: CoverLetterInput): Promise<string> {
+    const { job } = input;
+    const user = [
+      `CANDIDATE NAME: ${input.candidateName}`,
+      `CANDIDATE CV:\n${input.cvText}`,
+      `JOB: ${job.title} at ${job.company}${job.location ? ` (${job.location})` : ""}\n${job.description}`,
+      input.notes ? `WHAT THE CANDIDATE WANTS TO STRESS (their words; still only facts from the CV):\n${input.notes}` : "",
+      input.repairNotes ? `YOUR LAST DRAFT HAD PROBLEMS, FIX THEM:\n${input.repairNotes}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const parsed = await this.jsonCall("cover_letter", COVER_LETTER_SYSTEM_PROMPT, user, { temperature: 0.7, maxTokens: 3000 });
+    const letter = typeof parsed.letter === "string" ? tidyCoverLetter(parsed.letter) : "";
+    if (letter.length < 200) throw new Error("AI provider returned invalid JSON (cover letter too short)");
+    return letter.slice(0, 6000);
+  }
+
+  async analyzeJobFit(input: JobFitInput): Promise<JobFitAnalysis> {
+    const { job } = input;
+    const user = `CANDIDATE:\n${input.candidate}\n\nJOB: ${job.title} — ${job.company}${job.location ? ` (${job.location})` : ""}\n${job.description}`;
+    const parsed = await this.jsonCall("job_fit", JOB_FIT_SYSTEM_PROMPT, user, { temperature: 0, maxTokens: 3000 });
+    const score = Number(parsed.score);
+    const summary = typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 600) : "";
+    if (!summary || !Number.isFinite(score)) throw new Error("AI provider returned invalid JSON (job fit)");
+    return {
+      score: Math.max(0, Math.min(100, Math.round(score))),
+      summary,
+      strengths: stringList(parsed.strengths, 5).map((s) => s.slice(0, 240)),
+      gaps: stringList(parsed.gaps, 5).map((s) => s.slice(0, 240)),
+      matchedKeywords: stringList(parsed.matchedKeywords, 15).map((s) => s.slice(0, 60)),
+      missingKeywords: stringList(parsed.missingKeywords, 15).map((s) => s.slice(0, 60)),
+    };
   }
 }

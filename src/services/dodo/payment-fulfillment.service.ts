@@ -64,7 +64,7 @@ async function rememberCustomer(userId: string, customerId: string) {
 
 /**
  * Fulfills a one-time purchase off `payment.succeeded`:
- *   plus_lifetime  → a LIFETIME_PLUS grant (Plus forever, limits reset monthly).
+ *   plus_lifetime  → a LIFETIME_PLUS grant (Pro Lifetime: Pro forever, fair use resets monthly).
  *   cv_new/cv_edit → unlocks the CV named in the checkout's metadata.
  * Returns the user id, or null (no-op) for a subscription payment, an
  * unknown product, or when no gomoxie user (or CV) matches.
@@ -93,7 +93,7 @@ export async function fulfillOneTimePayment(payment: DodoPaymentSnapshot): Promi
         userId: user.id,
         kind: "LIFETIME_PLUS",
         amount: null,
-        reason: "Purchased gomoxie Plus Lifetime via Dodo Payments",
+        reason: "Purchased gomoxie Pro Lifetime via Dodo Payments",
         note: payment.payment_id,
         startsAt: new Date(),
         expiresAt: null,

@@ -205,12 +205,13 @@ function resolvePlan(user: AccessUser, grants: AccessGrant[], now: Date): PlanIn
     };
   };
 
+  // A LIFETIME_PLUS grant is Pro Lifetime since Plus was retired (see billing/plans.ts).
   let plan: PlanInfo;
   if (subscription?.tier === "pro") plan = fromSubscription();
   else if (proGrant) plan = fromGrant(proGrant, "pro", "grant");
+  else if (lifetime) plan = fromGrant(lifetime, "pro", "lifetime");
   else if (subscription) plan = fromSubscription();
   else if (plusGrant) plan = fromGrant(plusGrant, "plus", "grant");
-  else if (lifetime) plan = fromGrant(lifetime, "plus", "lifetime");
   else plan = { tier: "free", period: null, source: null, legacy: false, periodKey: null, periodEndsAt: null };
   return { ...plan, billingPro };
 }
@@ -260,22 +261,35 @@ export function computeAccess(
   };
 
   const freeUsed = user.freeCreateUses + user.freeTailorUses + user.freeImproveUses;
-  const adjustment = active.filter((g) => g.kind === "LIMIT_ADJUSTMENT").reduce((sum, g) => sum + (g.amount ?? 0), 0);
-  const freeLimit = Math.max(0, settings.plans.free.generations + adjustment);
-  const free: FlowLimit = { limit: freeLimit, used: freeUsed, remaining: Math.max(0, freeLimit - freeUsed) };
+  // Free gets settings.plans.free.generations AI CVs of each kind, plus any
+  // limit adjustments for that flow (or for every flow, when none is named).
+  // `free` sums the three.
+  const adjustments = active.filter((g) => g.kind === "LIMIT_ADJUSTMENT");
+  const freeLimitFor = (flow: FlowKey) =>
+    Math.max(0, settings.plans.free.generations + adjustments.filter((g) => !g.flow || g.flow === flow).reduce((sum, g) => sum + (g.amount ?? 0), 0));
+  const freeFor = (flow: FlowKey): FlowLimit => {
+    const limit = freeLimitFor(flow);
+    const used = user[FREE_USES_FIELD[flow]];
+    return { limit, used, remaining: Math.max(0, limit - used) };
+  };
+  const free: FlowLimit = {
+    limit: FLOW_TYPES.reduce((sum, flow) => sum + freeLimitFor(flow), 0),
+    used: freeUsed,
+    remaining: FLOW_TYPES.reduce((sum, flow) => sum + (freeFor(flow).remaining ?? 0), 0),
+  };
 
   const counts = periodCounts(settings, plan);
   const samePeriod = plan.periodKey !== null && user.usagePeriodKey === plan.periodKey;
   const limits = {} as Record<FlowKey, FlowLimit>;
   for (const flow of FLOW_TYPES) {
-    const used = counts ? (samePeriod ? user[PERIOD_USES_FIELD[flow]] : 0) : freeUsed;
+    const used = counts ? (samePeriod ? user[PERIOD_USES_FIELD[flow]] : 0) : freeFor(flow).used;
     if (exemptions.generationQuota) {
       limits[flow] = { limit: null, used, remaining: null };
     } else if (counts) {
       const limit = counts[flow];
       limits[flow] = { limit, used, remaining: Math.max(0, limit - used), ...(plan.tier === "pro" ? { hidden: true } : {}) };
     } else {
-      limits[flow] = { ...free };
+      limits[flow] = freeFor(flow);
     }
   }
 

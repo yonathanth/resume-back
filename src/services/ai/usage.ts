@@ -9,7 +9,17 @@ import { env } from "../../config/env";
 // text, API keys or tokens. Logging failures are swallowed — they must never
 // break a user's request.
 
-export type AiOperation = "cv_generation" | "polish_summary" | "role_match" | "jd_analysis" | "cv_review" | "cv_polish";
+export type AiOperation =
+  | "cv_generation"
+  | "polish_summary"
+  | "role_match"
+  | "jd_analysis"
+  | "cv_review"
+  | "cv_polish"
+  | "job_embedding"
+  | "job_rank"
+  | "job_fit"
+  | "cover_letter";
 
 export type AiUsageStatus =
   | "success"

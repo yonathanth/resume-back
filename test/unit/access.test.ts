@@ -85,26 +85,27 @@ describe("plans catalog", () => {
 });
 
 describe("computeAccess — tiers", () => {
-  it("a user without a plan is Free with one free CV, shared by every flow", () => {
+  it("a user without a plan is Free with one free CV of each kind", () => {
     const access = computeAccess(freeUser, [], settings, NOW);
     expect(access).toMatchObject({ tier: "free", isPaid: false, isPro: false, proSource: null });
     expect(access.features.careerProfiles).toBe(false);
-    expect(access.free).toEqual({ limit: 1, used: 0, remaining: 1 });
+    expect(access.free).toEqual({ limit: 3, used: 0, remaining: 3 });
     expect(access.limits.tailor).toEqual({ limit: 1, used: 0, remaining: 1 });
   });
 
-  it("spending the free CV on one flow uses it up for all of them", () => {
+  it("spending the free tailor leaves the free create and improve", () => {
     const access = computeAccess({ ...freeUser, freeTailorUses: 1 }, [], settings, NOW);
-    expect(access.free.remaining).toBe(0);
-    expect(access.limits.create.remaining).toBe(0);
-    expect(access.limits.improve.remaining).toBe(0);
+    expect(access.free.remaining).toBe(2);
+    expect(access.limits.tailor.remaining).toBe(0);
+    expect(access.limits.create.remaining).toBe(1);
+    expect(access.limits.improve.remaining).toBe(1);
   });
 
   it("a Pro subscription is Pro, with its fair-use cap hidden", () => {
     const access = computeAccess(subscribed("test-pro-monthly"), [], settings, NOW);
     expect(access).toMatchObject({ tier: "pro", isPro: true, isPaid: true, proSource: "subscription", billingPro: true });
     expect(access.plan).toMatchObject({ period: "monthly", source: "subscription" });
-    expect(access.limits.create).toMatchObject({ limit: 100, hidden: true });
+    expect(access.limits.create).toMatchObject({ limit: settings.plans.proFairUse.monthly.create, hidden: true });
     expect(access.features.careerProfiles).toBe(true);
   });
 
@@ -141,11 +142,11 @@ describe("computeAccess — tiers", () => {
     expect(computeAccess(subscribed("test-pro-monthly"), [pro], settings, NOW)).toMatchObject({ tier: "pro", proSource: "subscription" });
   });
 
-  it("Plus Lifetime is Plus with monthly limits that reset each month from the purchase", () => {
+  it("Lifetime (the LIFETIME_PLUS grant) is now Pro, with monthly fair use that resets from the purchase", () => {
     const lifetime = grant({ kind: "LIFETIME_PLUS", startsAt: new Date("2026-08-20T10:00:00Z") });
     const access = computeAccess(freeUser, [lifetime], settings, NOW);
-    expect(access).toMatchObject({ tier: "plus", hasLifetime: true, plan: { period: "lifetime", source: "lifetime" } });
-    expect(access.limits.tailor.limit).toBe(20);
+    expect(access).toMatchObject({ tier: "pro", hasLifetime: true, plan: { period: "lifetime", source: "lifetime" } });
+    expect(access.limits.tailor.limit).toBe(settings.plans.proFairUse.monthly.tailor);
     expect(access.plan.periodEndsAt).toEqual(new Date("2026-10-20T10:00:00Z"));
   });
 
@@ -191,7 +192,7 @@ describe("computeAccess — features", () => {
 });
 
 describe("computeAccess — free CVs", () => {
-  it("adds active limit adjustments (any flow) to the free pool", () => {
+  it("adds active limit adjustments to their flow's free CVs", () => {
     const access = computeAccess(
       { ...freeUser, freeCreateUses: 2 },
       [
@@ -202,12 +203,16 @@ describe("computeAccess — free CVs", () => {
       settings,
       NOW
     );
-    expect(access.free).toEqual({ limit: 5, used: 2, remaining: 3 });
+    expect(access.limits.create).toEqual({ limit: 4, used: 2, remaining: 2 });
+    expect(access.limits.tailor).toEqual({ limit: 2, used: 0, remaining: 2 });
+    expect(access.limits.improve).toEqual({ limit: 1, used: 0, remaining: 1 });
+    expect(access.free).toEqual({ limit: 7, used: 2, remaining: 5 });
   });
 
-  it("negative adjustments lower the pool but never below zero", () => {
+  it("negative adjustments lower that flow's free CVs but never below zero", () => {
     const access = computeAccess(freeUser, [grant({ kind: "LIMIT_ADJUSTMENT", flow: "improve", amount: -5 })], settings, NOW);
-    expect(access.free).toEqual({ limit: 0, used: 0, remaining: 0 });
+    expect(access.limits.improve).toEqual({ limit: 0, used: 0, remaining: 0 });
+    expect(access.limits.create).toEqual({ limit: 1, used: 0, remaining: 1 });
   });
 
   it("the generationQuota exemption makes flows unmetered without a plan", () => {

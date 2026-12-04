@@ -4,7 +4,7 @@ import { env } from "../config/env";
 import { getSettings } from "./settings.service";
 import { getEmailProvider } from "./email";
 import { sendEmail } from "./email/send";
-import { downloadReminderEmail, firstCvNudgeEmail, welcomeEmail, type RenderedEmail } from "./email/templates";
+import { downloadReminderEmail, firstCvNudgeEmail, welcomeEmail, type LifecycleIntent, type RenderedEmail } from "./email/templates";
 import { unsubscribeUrl } from "./notification.service";
 
 // Lifecycle emails for new accounts, sent by a background loop on every
@@ -65,15 +65,19 @@ function eligible(kind: LifecycleKind): Prisma.UserWhereInput {
   };
 }
 
-const FLOW_INTENTS = new Set(["create", "tailor", "improve"]);
+const INTENTS = new Set<string>(["jobs", "create", "tailor", "improve"]);
 
-function intentOf(user: Recipient): "create" | "tailor" | "improve" | null {
-  return user.signupIntent && FLOW_INTENTS.has(user.signupIntent) ? (user.signupIntent as "create" | "tailor" | "improve") : null;
+function intentOf(user: Recipient): LifecycleIntent | null {
+  return user.signupIntent && INTENTS.has(user.signupIntent) ? (user.signupIntent as LifecycleIntent) : null;
 }
 
-/** A /go link: signed in, the dashboard opens that flow; signed out, it signs them in first. */
-function flowLink(intent: "create" | "tailor" | "improve" | null): string {
-  return `${env.FRONTEND_URL}/go/${intent ?? "create"}`;
+/**
+ * Where an email's button goes. Job seekers (and anyone who didn't say): their
+ * matches, which signs them in first if needed. A resume flow: its /go link,
+ * which opens that flow on the dashboard.
+ */
+function flowLink(intent: LifecycleIntent | null): string {
+  return !intent || intent === "jobs" ? `${env.FRONTEND_URL}/dashboard/jobs` : `${env.FRONTEND_URL}/go/${intent}`;
 }
 
 export async function welcomeCandidates(now: Date, take = CANDIDATE_BATCH): Promise<Recipient[]> {
@@ -191,7 +195,7 @@ export async function runLifecycleEmails(now: Date = new Date()): Promise<number
   if (budgetLeft() > 0) {
     for (const user of await nudgeCandidates(now, budgetLeft())) {
       const intent = intentOf(user);
-      if (await deliver(user, "first_cv_nudge", firstCvNudgeEmail({ firstName: user.firstName, actionUrl: flowLink(intent), unsubscribeUrl: unsubscribeUrl(user.id) }))) {
+      if (await deliver(user, "first_cv_nudge", firstCvNudgeEmail({ firstName: user.firstName, actionUrl: flowLink(intent), unsubscribeUrl: unsubscribeUrl(user.id), forJobs: !intent || intent === "jobs" }))) {
         sent++;
         await sleep(EMAIL_SEND_INTERVAL_MS);
       }

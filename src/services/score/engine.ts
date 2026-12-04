@@ -1,5 +1,5 @@
 /**
- * CV score — deterministic rules, no AI and no I/O.
+ * Resume score — deterministic rules, no AI and no I/O.
  *
  * This file is shared verbatim with the frontend (resume/src/lib/cv-score/engine.ts)
  * so the editor's live score and the score the backend stores are always the
@@ -8,15 +8,15 @@
  * or weight changes.
  *
  * The only AI input is the job's requirements (extracted once per job
- * description and stored), so the same CV + the same job always scores the same.
+ * description and stored), so the same resume + the same job always scores the same.
  *
  * Two scores, each out of 100:
- *   - CV quality — completeness (30), impact (35), writing & ATS (20), skills (15).
+ *   - resume quality — completeness (30), impact (35), writing & ATS (20), skills (15).
  *     Optional sections (projects, awards…) never cost points for being absent;
  *     only half-filled entries in them do. Most checks are ratios ("each role
- *     has 3 bullets"), so a thin CV could pass them all: quality is also capped
+ *     has 3 bullets"), so a thin resume could pass them all: quality is also capped
  *     by how much content there is (50 with almost none, 100 from 250 words).
- *   - Job match — only when the CV has a job: required skills (45), nice-to-have
+ *   - Job match — only when the resume has a job: required skills (45), nice-to-have
  *     skills (15), skills shown in the work (10), keywords (10), headline (15),
  *     seniority (5).
  * The overall `total` is the quality score, or 60% quality + 40% job match.
@@ -26,18 +26,18 @@ export const SCORE_RULES_VERSION = "2.1";
 
 /** Words of content at which the depth cap lifts (and the "Overall length" check passes). */
 const FULL_DEPTH_WORDS = 250;
-/** The highest quality score a CV with (almost) no content can reach. */
+/** The highest quality score a resume with (almost) no content can reach. */
 const MIN_DEPTH_CAP = 50;
 /** Bullets across all roles for full credit on "Depth of experience". */
 const DEPTH_BULLETS = 6;
 
-/** How much each score counts toward the overall total when the CV has a job. */
+/** How much each score counts toward the overall total when the resume has a job. */
 export const QUALITY_WEIGHT = 0.6;
 export const JOB_WEIGHT = 0.4;
 
 type BulletLike = string | { label?: string; text?: string } | null | undefined;
 
-/** The parts of a CV's content (snake_case CVContent) the score reads. Everything is optional — content can be partial. */
+/** The parts of a resume's content (snake_case CVContent) the score reads. Everything is optional — content can be partial. */
 export interface ScoreInput {
   personal?: {
     full_name?: string;
@@ -131,11 +131,11 @@ export interface JobMatch {
 export interface CvScore {
   /** The overall score: `quality`, or 60% quality + 40% job match when there's a job. */
   total: number;
-  /** CV quality, out of 100 — independent of any job. */
+  /** Resume quality, out of 100 — independent of any job. */
   quality: number;
-  /** Set when quality was held down by how little content the CV has: the cap, and the words it has. */
+  /** Set when quality was held down by how little content the resume has: the cap, and the words it has. */
   depthCap?: { max: number; words: number; target: number };
-  /** Job match, out of 100 — only when the CV has a job. */
+  /** Job match, out of 100 — only when the resume has a job. */
   job?: number;
   version: string;
   categories: ScoreCategory[];
@@ -545,7 +545,7 @@ export function scoreCv(
     category: "completeness",
     label: "Other sections",
     max: 2,
-    // With no optional entries this passes once the CV has a start (an empty CV scores 0).
+    // With no optional entries this passes once the resume has a start (an empty resume scores 0).
     ratio: optionalTotal ? (optionalTotal - optionalIncomplete) / optionalTotal : experience.length + education.length > 0 ? 1 : 0,
     kind: "missing",
     message: optionalTotal === 0 ? "Add your experience and education." : `${plural(optionalIncomplete, "entry", "entries")} in ${incompleteLabels.join(", ")} ${optionalIncomplete === 1 ? "is" : "are"} missing details. Fill ${optionalIncomplete === 1 ? "it" : "them"} in or remove ${optionalIncomplete === 1 ? "it" : "them"}.`,
@@ -756,8 +756,8 @@ export function scoreCv(
     kind: "improve",
     message:
       totalWords < FULL_DEPTH_WORDS
-        ? `Your CV has about ${totalWords} words of content, which holds your score back. Add more detail to reach ${FULL_DEPTH_WORDS}+.`
-        : `Your CV has about ${totalWords} words. Tighten it to 1,000 or fewer.`,
+        ? `Your resume has about ${totalWords} words of content, which holds your score back. Add more detail to reach ${FULL_DEPTH_WORDS}+.`
+        : `Your resume has about ${totalWords} words. Tighten it to 1,000 or fewer.`,
     section: "experience",
     fix: totalWords > 1000 ? "ai" : "manual",
     polish: totalWords > 1000 ? { kind: "bullets" } : undefined,
@@ -848,7 +848,7 @@ export function scoreCv(
     polish: { kind: "skills" },
   });
 
-  // However well the checks pass, a CV with little in it can't score high.
+  // However well the checks pass, a resume with little in it can't score high.
   const rawQuality = toScore(sumPoints(checks));
   const depthMax =
     totalWords >= FULL_DEPTH_WORDS ? 100 : Math.round(MIN_DEPTH_CAP + (100 - MIN_DEPTH_CAP) * (totalWords / FULL_DEPTH_WORDS));

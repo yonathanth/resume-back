@@ -642,3 +642,19 @@ export async function renderCvToPng(
     }
   });
 }
+
+/** Any self-contained HTML page as an A4 PDF (cover letters). Scripts are off. */
+export async function renderHtmlToPdf(html: string): Promise<Buffer> {
+  return withRenderSlot(async () => {
+    const browser = await getBrowser();
+    const page = await browser.newPage();
+    try {
+      await page.setJavaScriptEnabled(false);
+      await page.setContent(html, { waitUntil: "load" });
+      const pdf = await page.pdf({ format: "A4", printBackground: true, margin: { top: "22mm", bottom: "22mm", left: "22mm", right: "22mm" } });
+      return Buffer.from(pdf);
+    } finally {
+      await page.close().catch(() => undefined);
+    }
+  });
+}

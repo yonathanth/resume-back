@@ -145,19 +145,22 @@ export const SETTING_KEYS = Object.keys(SETTING_SCHEMAS) as SettingKey[];
 export const DEFAULT_SETTINGS: Settings = {
   limits: { aiRequestsPerMinute: 8, aiRequestsPerDay: 150 },
   plans: {
-    free: { generations: 1, unpaidCvCap: 3 },
+    // generations: free AI CVs per flow (create, tailor, improve). unpaidCvCap 0: no pay-later CVs.
+    free: { generations: 1, unpaidCvCap: 0 },
     plus: {
       weekly: { create: 3, tailor: 10, improve: 6 },
       monthly: { create: 8, tailor: 30, improve: 20 },
       quarterly: { create: 25, tailor: 100, improve: 65 },
       lifetime: { create: 5, tailor: 20, improve: 12 },
     },
+    // Pro's fair use: about 50 AI CVs of each kind a month (tailoring for jobs is the big one).
     proFairUse: {
-      weekly: { create: 30, tailor: 80, improve: 80 },
-      monthly: { create: 100, tailor: 300, improve: 300 },
-      quarterly: { create: 250, tailor: 750, improve: 750 },
+      weekly: { create: 15, tailor: 20, improve: 15 },
+      monthly: { create: 50, tailor: 60, improve: 50 },
+      quarterly: { create: 150, tailor: 180, improve: 150 },
     },
-    lifetimeOffer: { enabled: true, display: "seats", seatLimit: 200, endsAt: null },
+    // Pro Lifetime: always on sale, no seat limit or countdown.
+    lifetimeOffer: { enabled: true, display: "seats", seatLimit: null, endsAt: null },
   },
   features: { careerProfiles: "pro", polishSummary: "all", cvImport: "all", aiPolish: "pro" },
   platform: { registrationEnabled: true, aiGenerationPaused: false, banner: { enabled: false, message: "", tone: "info" } },

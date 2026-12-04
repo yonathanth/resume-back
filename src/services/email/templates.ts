@@ -159,10 +159,10 @@ export function proEndedEmail(input: { upgradeUrl: string; planName?: string }):
   const plan = input.planName ?? "paid";
   return {
     subject: `Your ${BRAND} ${plan} plan has ended`,
-    text: `Your ${BRAND} ${plan} plan has ended. Your CVs and profiles are still there. You can renew any time: ${input.upgradeUrl}`,
+    text: `Your ${BRAND} ${plan} plan has ended. Your resumes, cover letters and saved jobs are still there. You can renew any time: ${input.upgradeUrl}`,
     html: layout(
       `Your ${escapeHtml(plan)} plan has ended`,
-      `<p style="font-size:15px;line-height:1.5;margin:0 0 24px">Your ${BRAND} ${escapeHtml(plan)} plan has ended. Your CVs and profiles are still there, and you can renew any time.</p>${button(input.upgradeUrl, "See plans")}`
+      `<p style="font-size:15px;line-height:1.5;margin:0 0 24px">Your ${BRAND} ${escapeHtml(plan)} plan has ended. Your resumes, cover letters and saved jobs are still there, and you can renew any time.</p>${button(input.upgradeUrl, "See plans")}`
     ),
   };
 }
@@ -193,34 +193,41 @@ function greeting(firstName: string | null): string {
   return firstName ? `Hi ${firstName},` : "Hi,";
 }
 
-const INTENT_COPY: Record<"create" | "tailor" | "improve", { line: string; cta: string }> = {
+export type LifecycleIntent = "jobs" | "create" | "tailor" | "improve";
+
+const INTENT_COPY: Record<LifecycleIntent, { line: string; cta: string }> = {
+  jobs: {
+    line: "We rank open jobs by how well they fit your resume, and show you why. Pick one, and we'll tailor your resume and write the cover letter for it.",
+    cta: "See my matches",
+  },
   create: {
-    line: "Tell us about your experience in your own words, and we'll turn it into a clean, ATS-friendly CV in a few minutes.",
-    cta: "Create my CV",
+    line: "Tell us about your experience in your own words, and we'll turn it into a clean, ATS-friendly resume in a few minutes.",
+    cta: "Create my resume",
   },
   tailor: {
-    line: "Paste a job posting and we'll tailor your CV to it: the right keywords, your most relevant experience first.",
-    cta: "Tailor my CV",
+    line: "Paste a job posting and we'll tailor your resume to it: the right keywords, your most relevant experience first.",
+    cta: "Tailor my resume",
   },
   improve: {
-    line: "Upload the CV you have and we'll strengthen it with clearer bullet points and stronger wording.",
-    cta: "Improve my CV",
+    line: "Upload the resume you have and we'll strengthen it with clearer bullet points and stronger wording.",
+    cta: "Improve my resume",
   },
 };
 
 export function welcomeEmail(input: {
   firstName: string | null;
-  intent: "create" | "tailor" | "improve" | null;
+  /** What they came to do; none recorded means the main thing, finding jobs. */
+  intent: LifecycleIntent | null;
   actionUrl: string;
   unsubscribeUrl: string;
 }): RenderedEmail {
-  const copy = INTENT_COPY[input.intent ?? "create"];
+  const copy = INTENT_COPY[input.intent ?? "jobs"];
   const lines = [
     greeting(input.firstName),
     "",
     `Welcome to ${BRAND}. ${copy.line}`,
     "",
-    "Your contact details are saved, so every new CV starts with them filled in.",
+    "Your contact details are saved, so every new resume and cover letter starts with them filled in.",
     "",
     `${copy.cta}: ${input.actionUrl}`,
   ];
@@ -229,18 +236,32 @@ export function welcomeEmail(input: {
     text: lifecycleText(lines, input.unsubscribeUrl),
     html: layout(
       `Welcome to ${BRAND}`,
-      `${paragraphs(`${greeting(input.firstName)}\n\n${copy.line}\n\nYour contact details are saved, so every new CV starts with them filled in.`)}${button(input.actionUrl, copy.cta)}`,
+      `${paragraphs(`${greeting(input.firstName)}\n\n${copy.line}\n\nYour contact details are saved, so every new resume and cover letter starts with them filled in.`)}${button(input.actionUrl, copy.cta)}`,
       lifecycleFooter(input.unsubscribeUrl)
     ),
   };
 }
 
-export function firstCvNudgeEmail(input: { firstName: string | null; actionUrl: string; unsubscribeUrl: string }): RenderedEmail {
-  const body = `${greeting(input.firstName)}\n\nYour first CV takes about five minutes. Answer a few questions, or upload one you already have, and you'll have a polished PDF to send today.`;
+/**
+ * A day or so after sign-up, to someone with no resume yet. Job seekers are
+ * asked to add theirs (matches need it); the rest to make their first.
+ */
+export function firstCvNudgeEmail(input: { firstName: string | null; actionUrl: string; unsubscribeUrl: string; forJobs?: boolean }): RenderedEmail {
+  const copy = input.forJobs
+    ? {
+        subject: "See the jobs that fit you",
+        body: `${greeting(input.firstName)}\n\nAdd your resume and we'll rank open jobs by how well you fit, with the reasons. It takes a minute, and you can upload the one you already have.`,
+        cta: "Find my matches",
+      }
+    : {
+        subject: "Your resume is five minutes away",
+        body: `${greeting(input.firstName)}\n\nYour first resume takes about five minutes. Answer a few questions, or upload one you already have, and you'll have a polished PDF to send today.`,
+        cta: "Start my resume",
+      };
   return {
-    subject: "Your CV is five minutes away",
-    text: lifecycleText([body, "", `Start my CV: ${input.actionUrl}`], input.unsubscribeUrl),
-    html: layout("Your CV is five minutes away", `${paragraphs(body)}${button(input.actionUrl, "Start my CV")}`, lifecycleFooter(input.unsubscribeUrl)),
+    subject: copy.subject,
+    text: lifecycleText([copy.body, "", `${copy.cta}: ${input.actionUrl}`], input.unsubscribeUrl),
+    html: layout(copy.subject, `${paragraphs(copy.body)}${button(input.actionUrl, copy.cta)}`, lifecycleFooter(input.unsubscribeUrl)),
   };
 }
 
@@ -250,11 +271,75 @@ export function downloadReminderEmail(input: {
   actionUrl: string;
   unsubscribeUrl: string;
 }): RenderedEmail {
-  const which = input.cvTitle ? `"${input.cvTitle}"` : "Your CV";
+  const which = input.cvTitle ? `"${input.cvTitle}"` : "Your resume";
   const body = `${greeting(input.firstName)}\n\n${which} is ready. You just haven't downloaded it yet. Open it to give it a last look, then download the PDF and send it out.`;
   return {
-    subject: "Your CV is ready to download",
-    text: lifecycleText([body, "", `Open my CV: ${input.actionUrl}`], input.unsubscribeUrl),
-    html: layout("Your CV is ready to download", `${paragraphs(body)}${button(input.actionUrl, "Open my CV")}`, lifecycleFooter(input.unsubscribeUrl)),
+    subject: "Your resume is ready to download",
+    text: lifecycleText([body, "", `Open my resume: ${input.actionUrl}`], input.unsubscribeUrl),
+    html: layout("Your resume is ready to download", `${paragraphs(body)}${button(input.actionUrl, "Open my resume")}`, lifecycleFooter(input.unsubscribeUrl)),
+  };
+}
+
+export interface JobAlertItem {
+  title: string;
+  company: string;
+  location: string | null;
+  /** Shown as "82% match"; null when it's locked for a free user. */
+  score: number | null;
+  url: string;
+}
+
+/** New job matches since the last alert (services/jobs/alerts.service.ts). */
+export function jobAlertEmail(input: {
+  firstName: string | null;
+  jobs: JobAlertItem[];
+  /** Matches left out of the email (more on the site). */
+  moreCount: number;
+  /** Free: an upgrade line under the list. */
+  showUpgrade: boolean;
+  matchesUrl: string;
+  upgradeUrl: string;
+  settingsUrl: string;
+  unsubscribeUrl: string;
+}): RenderedEmail {
+  const count = input.jobs.length + input.moreCount;
+  const subject = count === 1 ? `1 new job that fits you: ${input.jobs[0].title}` : `${count} new jobs that fit you`;
+  const intro = `${greeting(input.firstName)}\n\nHere ${count === 1 ? "is a new job" : `are ${count} new jobs`} that match your resume and what you're looking for.`;
+  const line = (j: JobAlertItem) => `${j.title} at ${j.company}${j.location ? ` (${j.location})` : ""}${j.score != null ? `, ${j.score}% match` : ""}`;
+
+  const rows = input.jobs
+    .map(
+      (j) => `<tr><td style="padding:12px 0;border-top:1px solid #eeeeee">
+        <a href="${escapeHtml(j.url)}" style="color:#171717;font-weight:600;font-size:15px;text-decoration:none">${escapeHtml(j.title)}</a>
+        <div style="font-size:13px;color:#525252;margin-top:2px">${escapeHtml(j.company)}${j.location ? ` · ${escapeHtml(j.location)}` : ""}</div>
+        ${j.score != null ? `<div style="font-size:12px;color:#15803d;font-weight:600;margin-top:4px">${j.score}% match</div>` : ""}
+      </td></tr>`,
+    )
+    .join("");
+  const more = input.moreCount > 0 ? `<p style="font-size:14px;margin:12px 0 16px;color:#525252">And ${input.moreCount} more on your matches page.</p>` : "";
+  const upgrade = input.showUpgrade
+    ? `<p style="font-size:14px;line-height:1.5;margin:16px 0 0;color:#525252">With Pro you see the score and fit analysis for every match, get daily alerts, and a tailored resume and cover letter for each job. <a href="${escapeHtml(input.upgradeUrl)}" style="color:#171717">Upgrade to Pro</a>.</p>`
+    : "";
+  const footer = `You're getting this because job alerts are on. <a href="${escapeHtml(input.settingsUrl)}" style="color:#737373">Change how often</a> or <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#737373">turn job alerts off</a>.`;
+
+  const text = [
+    intro,
+    "",
+    ...input.jobs.map((j) => `- ${line(j)}\n  ${j.url}`),
+    input.moreCount > 0 ? `\nAnd ${input.moreCount} more: ${input.matchesUrl}` : "",
+    input.showUpgrade ? `\nUpgrade to Pro for every match's score, daily alerts and tailored applications: ${input.upgradeUrl}` : "",
+    "",
+    `Change how often: ${input.settingsUrl}`,
+    `Turn job alerts off: ${input.unsubscribeUrl}`,
+  ].join("\n");
+
+  return {
+    subject,
+    text,
+    html: layout(
+      count === 1 ? "A new job that fits you" : `${count} new jobs that fit you`,
+      `${paragraphs(intro)}<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 8px">${rows}</table>${more}${button(input.matchesUrl, "See all your matches")}${upgrade}`,
+      footer,
+    ),
   };
 }

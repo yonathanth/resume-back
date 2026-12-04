@@ -12,7 +12,13 @@
     "admin:create": "tsx src/scripts/create-admin.ts",
     "admin:create:prod": "node dist/scripts/create-admin.js",
     "test": "vitest run",
-    "test:unit": "vitest run test/unit"
+    "test:unit": "vitest run test/unit",
+    "jobs:ingest": "tsx src/scripts/ingest-jobs.ts",
+    "jobs:ingest:prod": "node dist/scripts/ingest-jobs.js",
+    "jobs:embed": "tsx src/scripts/embed-jobs.ts",
+    "jobs:embed:prod": "node dist/scripts/embed-jobs.js",
+    "dodo:sync-prices": "tsx src/scripts/sync-dodo-prices.ts",
+    "dodo:sync-prices:prod": "node dist/scripts/sync-dodo-prices.js"
   },
   "keywords": [],
   "author": "",
@@ -42,6 +48,7 @@
     "pdfjs-dist": "^6.4.299",
     "puppeteer": "25.14.0",
     "resend": "^6.32.1",
+    "sanitize-html": "^2.18.2",
     "tesseract.js": "^7.0.0",
     "web-push": "^3.6.7",
     "zod": "^4.4.3"
@@ -49,6 +56,7 @@
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.2.0",
+    "@types/sanitize-html": "^2.16.2",
     "@types/web-push": "^3.6.4",
     "prisma": "^6.19.3",
     "standardwebhooks": "^1.1.1",

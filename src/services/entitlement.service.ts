@@ -181,11 +181,10 @@ async function spendFree(userId: string, flowType: FlowType, limit: number): Pro
   const flag = Prisma.raw(
     `"${flowType === "create" ? "freeCreateUsed" : flowType === "tailor" ? "freeTailorUsed" : "freeImproveUsed"}"`
   );
-  // One conditional UPDATE, so concurrent requests can't spend past the pool.
+  // One conditional UPDATE, so concurrent requests can't spend past this flow's free uses.
   const count = await prisma.$executeRaw`
     UPDATE "User" SET ${column} = ${column} + 1, ${flag} = true
-    WHERE "id" = ${userId}
-      AND "freeCreateUses" + "freeTailorUses" + "freeImproveUses" < ${limit}`;
+    WHERE "id" = ${userId} AND ${column} < ${limit}`;
   return count > 0;
 }
 
@@ -223,8 +222,8 @@ export async function consumeGenerationOrThrow(
   if (access.exemptions.generationQuota) return { ...base, kind: "unmetered", charged: false, lock: null };
 
   if (access.tier === "free") {
-    const limit = access.free.limit ?? 0;
-    if ((access.free.remaining ?? 0) > 0 && (await spendFree(userId, flowType, limit))) {
+    const { limit, remaining } = access.limits[flowType];
+    if ((remaining ?? 0) > 0 && (await spendFree(userId, flowType, limit ?? 0))) {
       return { ...base, kind: "free", charged: true, lock: null };
     }
   } else if (access.plan.periodKey) {
