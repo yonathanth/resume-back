@@ -5,6 +5,7 @@ import { requirePermission } from "../../middleware/auth.middleware";
 import { proUserFilter } from "../../services/notification.service";
 import {
   buildFunnel,
+  buildJobsFunnel,
   buildSegments,
   ratingSummary,
   topAttribution,
@@ -17,7 +18,9 @@ import { daysAgo, parseOr400 } from "./helpers";
 // differs by onboarding answer, where onboarding loses people, and what
 // people told us. Database facts (CVs, verification, Pro) cover every
 // account; event-based steps only cover what happened since tracking began
-// (trackingSince), which the page says next to them.
+// (trackingSince), which the page says next to them. The job search funnel
+// reads the jobs tables (preferences, matches, the tracker, cover letters),
+// so it covers every account too.
 
 const query = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
 
@@ -28,7 +31,7 @@ export async function adminInsightsRoutes(app: FastifyInstance) {
     const now = new Date();
     const since = daysAgo(q.days);
 
-    const [cohort, proUsers, firstEvent, stepViews, stepSkips, tryEvents, ratings, drafts, deletions, comments, lifecycle, tourStarts] =
+    const [cohort, proUsers, firstEvent, stepViews, stepSkips, tryEvents, ratings, drafts, deletions, comments, lifecycle, tourStarts, resumeSurfaces] =
       await Promise.all([
         prisma.$queryRaw<CohortRow[]>`
           SELECT u."id", u."createdAt",
@@ -43,7 +46,13 @@ export async function adminInsightsRoutes(app: FastifyInstance) {
               WHERE a."userId" = u."id" AND a."name" = 'user_active'
                 AND a."createdAt" >= u."createdAt" + interval '1 day'
                 AND a."createdAt" < u."createdAt" + interval '8 days'
-            ) AS "returned"
+            ) AS "returned",
+            EXISTS (SELECT 1 FROM "JobPreferences" p WHERE p."userId" = u."id" AND p."profileHash" IS NOT NULL) AS "matching",
+            EXISTS (SELECT 1 FROM "JobMatch" m WHERE m."userId" = u."id") AS "hasMatches",
+            EXISTS (SELECT 1 FROM "JobMatch" m WHERE m."userId" = u."id" AND m."analyzedAt" IS NOT NULL) AS "openedFit",
+            EXISTS (SELECT 1 FROM "SavedJob" s WHERE s."userId" = u."id") AS "savedJob",
+            EXISTS (SELECT 1 FROM "SavedJob" s WHERE s."userId" = u."id" AND (s."appliedAt" IS NOT NULL OR s."status" IN ('applied', 'interviewing', 'offer'))) AS "applied",
+            EXISTS (SELECT 1 FROM "CoverLetter" c WHERE c."userId" = u."id") AS "coverLetter"
           FROM "User" u
           WHERE u."createdAt" >= ${since} AND u."role" = 'USER'`,
         prisma.user.findMany({ where: { AND: [proUserFilter(now), { createdAt: { gte: since } }] }, select: { id: true } }),
@@ -86,6 +95,12 @@ export async function adminInsightsRoutes(app: FastifyInstance) {
           _count: { _all: true },
         }),
         prisma.productEvent.count({ where: { name: "tour_started", createdAt: { gte: since } } }),
+        // Where people added their resume for matching (the jobs page, onboarding, the dashboard…).
+        prisma.$queryRaw<{ surface: string | null; users: number }[]>`
+          SELECT e."props"->>'surface' AS "surface", count(DISTINCT e."userId")::int AS "users"
+          FROM "ProductEvent" e
+          WHERE e."name" = 'jobs_resume_added' AND e."createdAt" >= ${since}
+          GROUP BY 1 ORDER BY 2 DESC`,
       ]);
 
     const proIds = new Set(proUsers.map((u) => u.id));
@@ -114,6 +129,8 @@ export async function adminInsightsRoutes(app: FastifyInstance) {
         generatedAt: now,
         trackingSince: firstEvent?.createdAt ?? null,
         funnel: buildFunnel(cohort, proIds, now),
+        jobsFunnel: buildJobsFunnel(cohort, proIds),
+        jobsResumeSurfaces: resumeSurfaces.map((s) => ({ value: s.surface ?? "unknown", count: s.users })),
         segments: {
           intent: buildSegments(cohort, proIds, (r) => r.signupIntent),
           careerStage: buildSegments(cohort, proIds, (r) => r.careerStage),

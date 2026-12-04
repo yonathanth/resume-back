@@ -18,7 +18,7 @@ const FAILURE_STATUSES = ["provider_rate_limited", "timeout", "provider_error", 
 
 const eventsQuery = paginationSchema.extend({
   status: z.string().trim().max(40).optional(),
-  operation: z.enum(["cv_generation", "polish_summary", "role_match", "jd_analysis", "cv_review", "cv_polish"]).optional(),
+  operation: z.enum(["cv_generation", "polish_summary", "role_match", "jd_analysis", "cv_review", "cv_polish", "job_embedding", "job_rank", "job_fit", "cover_letter"]).optional(),
   userId: z.string().uuid().optional(),
 });
 
