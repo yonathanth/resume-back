@@ -502,10 +502,17 @@ export class OpenAICompatibleProvider implements AIProvider {
 
   async writeCoverLetter(input: CoverLetterInput): Promise<string> {
     const { job } = input;
+    // A pasted job may come without a title or company: the posting itself says them.
+    const heading =
+      job.title && job.company
+        ? `${job.title} at ${job.company}`
+        : job.title || job.company
+          ? `${job.title || job.company} (find the ${job.title ? "company" : "job title"} in the posting below; if it isn't there, don't name one)`
+          : "(the title and company are in the posting below; if the company isn't named there, write \"Dear Hiring Team,\" and don't name one)";
     const user = [
       `CANDIDATE NAME: ${input.candidateName}`,
       `CANDIDATE CV:\n${input.cvText}`,
-      `JOB: ${job.title} at ${job.company}${job.location ? ` (${job.location})` : ""}\n${job.description}`,
+      `JOB: ${heading}${job.location ? ` (${job.location})` : ""}\n${job.description}`,
       input.notes ? `WHAT THE CANDIDATE WANTS TO STRESS (their words; still only facts from the CV):\n${input.notes}` : "",
       input.repairNotes ? `YOUR LAST DRAFT HAD PROBLEMS, FIX THEM:\n${input.repairNotes}` : "",
     ]

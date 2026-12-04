@@ -118,6 +118,9 @@ model User {
   freeCreateUses  Int     @default(0)
   freeTailorUses  Int     @default(0)
   freeImproveUses Int     @default(0)
+  // Free gets one cover letter (FREE_COVER_LETTERS in services/billing/plans.ts);
+  // this counts the ones spent, so deleting a letter doesn't give it back.
+  freeCoverLetterUses Int @default(0)
 
   // Paid-plan usage (Plus limits, Pro fair use) for the current billing
   // period. usagePeriodKey names the period the counts belong to (see
@@ -602,6 +605,10 @@ model CVDocument {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   jobDescription String?
+  // The listed job this CV was tailored for from the job's page, so the job
+  // shows "a resume tailored for this job". Null for any other CV.
+  jobId          String?
+  job            Job?           @relation(fields: [jobId], references: [id], onDelete: SetNull)
   // The profile version this CV was generated from or last synced with.
   profileVersion Int?
   // CV score (services/score/engine.ts), recomputed on every save. Null until first scored.
@@ -627,6 +634,7 @@ model CVDocument {
   @@index([userId])
   @@index([profileId])
   @@index([userId, unlockProduct])
+  @@index([userId, jobId])
 }
 
 model CVImport {
@@ -776,6 +784,7 @@ model Job {
   matches         JobMatch[]
   saves           SavedJob[]
   coverLetters    CoverLetter[]
+  tailoredCvs     CVDocument[]
 
   @@unique([source, externalId])
   @@index([closedAt, postedAt])
@@ -803,6 +812,10 @@ model JobPreferences {
   salaryMin       Int?
   salaryCurrency  String?
   cvDocumentId    String?
+  // Pro: match on one of their career profiles instead of a CV. Takes
+  // precedence over cvDocumentId while they're on a paid plan; ignored (the
+  // CV is used) on Free or when the profile is gone.
+  careerProfileId String?
   // The candidate text the embedding was made from, and its hash: when the
   // CV or the preferences change, the hash changes and matches are redone.
   profileText     String?
@@ -865,14 +878,20 @@ model SavedJob {
   @@index([userId, updatedAt])
 }
 
-// A cover letter written for one job from one of the user's CVs (Pro).
+// A cover letter written for one job from one of the user's CVs (Pro): a
+// listed job (jobId), or one they pasted (jobTitle, companyName and
+// jobDescription, with no jobId).
 model CoverLetter {
-  id           String   @id @default(uuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  jobId        String
-  job          Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  cvDocumentId String?
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId          String?
+  job            Job?     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  // A pasted job: what it's called, who's hiring, and the posting.
+  jobTitle       String?
+  companyName    String?
+  jobDescription String?
+  cvDocumentId   String?
   // Plain text, paragraphs separated by blank lines; the user can edit it.
   content      String
   createdAt    DateTime @default(now())
