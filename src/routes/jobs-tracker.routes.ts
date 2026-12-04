@@ -111,6 +111,18 @@ export async function jobsTrackerRoutes(app: FastifyInstance) {
     return reply.send({ data: { removed: true }, error: null });
   });
 
+  // Every cover letter of theirs, newest first, with the job it's for (the
+  // Builder's documents and the full list on Past projects).
+  app.get("/api/v1/cover-letters", { preHandler: requireAuth }, async (request, reply) => {
+    const letters = await prisma.coverLetter.findMany({
+      where: { userId: request.userId },
+      orderBy: { updatedAt: "desc" },
+      take: 200,
+      select: { ...COVER_LETTER_SELECT, job: { select: { id: true, title: true, companyName: true } } },
+    });
+    return reply.send({ data: letters, error: null });
+  });
+
   app.get("/api/v1/jobs/:id/cover-letters", { preHandler: requireAuth }, async (request, reply) => {
     const params = idParams.safeParse(request.params);
     if (!params.success) return sendError(reply, 404, "NOT_FOUND", "Job not found");

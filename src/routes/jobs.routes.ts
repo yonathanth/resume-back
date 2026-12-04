@@ -1,7 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getJob, searchJobs } from "../services/jobs/jobs.service";
+import { JOB_CATEGORY_KEYS } from "../services/jobs/categories";
 import { sendError } from "../utils/http-error";
+import { prisma } from "../db/client";
+
+/** Jobs per sitemap page (Google allows 50,000). */
+const SITEMAP_PAGE_SIZE = 40_000;
 
 // "remote,hybrid" or repeated ?workplace=remote&workplace=hybrid.
 const list = <const T extends readonly [string, ...string[]]>(values: T) =>
@@ -13,6 +18,7 @@ const list = <const T extends readonly [string, ...string[]]>(values: T) =>
 
 const searchQuerySchema = z.object({
   q: z.string().max(120).optional(),
+  category: z.enum(JOB_CATEGORY_KEYS).optional(),
   country: z
     .string()
     .regex(/^[A-Za-z]{2}$/, "country must be a 2-letter code")
@@ -34,6 +40,20 @@ export async function jobsRoutes(app: FastifyInstance) {
       return sendError(reply, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Invalid query");
     }
     return reply.send({ data: await searchJobs(parsed.data), error: null });
+  });
+
+  // Open jobs for the site's sitemaps: ids and last change, SITEMAP_PAGE_SIZE
+  // a page (under Google's 50,000 per sitemap). ?page=N from 0; `pages` says
+  // how many there are. Cached for an hour by the site.
+  app.get("/api/v1/jobs/sitemap", async (request, reply) => {
+    const page = Math.max(0, Math.floor(Number((request.query as { page?: string }).page ?? 0)) || 0);
+    const where = { closedAt: null };
+    const [total, items] = await Promise.all([
+      prisma.job.count({ where }),
+      prisma.job.findMany({ where, orderBy: { id: "asc" }, skip: page * SITEMAP_PAGE_SIZE, take: SITEMAP_PAGE_SIZE, select: { id: true, updatedAt: true } }),
+    ]);
+    reply.header("Cache-Control", "public, max-age=3600");
+    return reply.send({ data: { items, total, pages: Math.max(1, Math.ceil(total / SITEMAP_PAGE_SIZE)) }, error: null });
   });
 
   app.get("/api/v1/jobs/:id", async (request, reply) => {

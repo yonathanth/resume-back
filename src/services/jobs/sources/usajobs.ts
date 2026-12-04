@@ -9,8 +9,19 @@ import { normalizeEmploymentType, tidyTitle, toDate, toInt } from "./common";
 // Needs USAJOBS_API_KEY and the email it was issued to (sent as User-Agent).
 // Every announcement comes with its details, so one paged search is enough.
 // Applying always happens on USAJOBS.gov (ApplyURI / PositionURI).
+//
+// Only announcements open to the public (HiringPath "public"): the rest are
+// for current federal staff, military spouses and other groups, so most of
+// our users couldn't apply. USAJOBS is one board for every federal agency, so
+// it isn't held to JOBS_MAX_PER_BOARD: it gets every public job the search
+// returns (it stops at 10,000 results).
+//
+// A page carries every announcement's full text (about 2 MB per 100), so a
+// pass downloads about 150 MB: pages are kept small and retried on failure.
 
-const PAGE = 500;
+const PAGE = 250;
+const PAGE_TRIES = 3;
+const MAX_JOBS = 10_000;
 
 interface UsajobsDescriptor {
   PositionID?: string;
@@ -33,6 +44,7 @@ interface UsajobsDescriptor {
       Education?: string;
       Requirements?: string;
       KeyRequirements?: string[];
+      HiringPath?: string[];
       TeleworkEligible?: boolean;
       RemoteIndicator?: boolean;
     };
@@ -64,10 +76,16 @@ const paragraphs = (text: string) =>
     .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br />")}</p>`)
     .join("");
 
+/** Anyone can apply. Announcements that don't list their hiring paths are kept. */
+export function isOpenToPublic(item: UsajobsItem): boolean {
+  const paths = item.MatchedObjectDescriptor?.UserArea?.Details?.HiringPath;
+  return !paths?.length || paths.includes("public");
+}
+
 export function normalizeUsajobsItem(item: UsajobsItem): NormalizedJob | null {
   const d = item.MatchedObjectDescriptor;
   const id = d?.PositionID || item.MatchedObjectId;
-  if (!d || !id || !d.PositionTitle || !d.PositionURI) return null;
+  if (!d || !id || !d.PositionTitle || !d.PositionURI || !isOpenToPublic(item)) return null;
   const details = d.UserArea?.Details ?? {};
   const duties = Array.isArray(details.MajorDuties) ? details.MajorDuties : details.MajorDuties ? [details.MajorDuties] : [];
   const keyReqs = details.KeyRequirements ?? [];
@@ -115,17 +133,33 @@ export function isUsajobsConfigured(): boolean {
   return Boolean(env.USAJOBS_API_KEY && env.USAJOBS_EMAIL);
 }
 
+type SearchBody = { SearchResult?: { SearchResultItems?: UsajobsItem[]; SearchResultCountAll?: number } };
+
+/** One search page, tried up to PAGE_TRIES times: a slow or failed page doesn't lose the whole pass. */
+async function fetchPage(page: number): Promise<SearchBody> {
+  const url = `https://data.usajobs.gov/api/search?HiringPath=public&ResultsPerPage=${PAGE}&Page=${page}&SortField=opendate&SortDirection=Desc`;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { Host: "data.usajobs.gov", "User-Agent": env.USAJOBS_EMAIL!, "Authorization-Key": env.USAJOBS_API_KEY! },
+        signal: AbortSignal.timeout(90_000),
+      });
+      if (!res.ok) throw new BoardFetchError(res.status, `${res.status} ${res.statusText} from data.usajobs.gov`);
+      return (await res.json()) as SearchBody;
+    } catch (err) {
+      // A bad key or request won't get better by asking again.
+      const permanent = err instanceof BoardFetchError && err.status >= 400 && err.status < 500 && err.status !== 429;
+      if (permanent || attempt >= PAGE_TRIES) throw err;
+      await new Promise((r) => setTimeout(r, attempt * 5_000));
+    }
+  }
+}
+
 export async function fetchUsajobsBoard(): Promise<BoardResult> {
   if (!isUsajobsConfigured()) throw new BoardFetchError(401, "USAJOBS_API_KEY / USAJOBS_EMAIL not set");
   const jobs: NormalizedJob[] = [];
-  for (let page = 1; jobs.length < env.JOBS_MAX_PER_BOARD; page++) {
-    const url = `https://data.usajobs.gov/api/search?ResultsPerPage=${PAGE}&Page=${page}&SortField=opendate&SortDirection=Desc`;
-    const res = await fetch(url, {
-      headers: { Host: "data.usajobs.gov", "User-Agent": env.USAJOBS_EMAIL!, "Authorization-Key": env.USAJOBS_API_KEY! },
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!res.ok) throw new BoardFetchError(res.status, `${res.status} ${res.statusText} from data.usajobs.gov`);
-    const body = (await res.json()) as { SearchResult?: { SearchResultItems?: UsajobsItem[]; SearchResultCountAll?: number } };
+  for (let page = 1; jobs.length < MAX_JOBS; page++) {
+    const body = await fetchPage(page);
     const items = body.SearchResult?.SearchResultItems ?? [];
     for (const item of items) {
       const job = normalizeUsajobsItem(item);
@@ -133,5 +167,5 @@ export async function fetchUsajobsBoard(): Promise<BoardResult> {
     }
     if (items.length < PAGE || page * PAGE >= (body.SearchResult?.SearchResultCountAll ?? 0)) break;
   }
-  return { companyName: "USAJOBS", jobs: jobs.slice(0, env.JOBS_MAX_PER_BOARD) };
+  return { companyName: "USAJOBS", jobs: jobs.slice(0, MAX_JOBS) };
 }

@@ -39,7 +39,8 @@ const ALIASES: Record<string, string> = {
 };
 
 const REGIONS: [RegExp, string][] = [
-  [/\b(worldwide|anywhere|global(ly)?|international)\b/i, "WW"],
+  // "Anywhere in Spain" / "Anywhere in the US" is that place, not the world.
+  [/\b(worldwide|anywhere(?!\s+in\b)|global(ly)?|international)\b/i, "WW"],
   [/\b(europe|european union|emea|eea)\b/i, "EU"],
   [/\bnorth america\b|\bamericas\b|\bn?amer\b/i, "US"],
   // Asia-Pacific / Latin America: outside our market, so these jobs are dropped.

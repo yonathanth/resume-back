@@ -4,6 +4,7 @@ import { fetchGreenhouseBoard } from "./greenhouse";
 import { fetchLeverBoard } from "./lever";
 import { fetchSmartRecruitersBoard } from "./smartrecruiters";
 import { fetchUsajobsBoard } from "./usajobs";
+import { fetchWorkdayBoard } from "./workday";
 
 export function fetchBoard(ats: AtsType, slug: string, ctx: FetchContext = { known: new Set() }): Promise<BoardResult> {
   switch (ats) {
@@ -19,6 +20,8 @@ export function fetchBoard(ats: AtsType, slug: string, ctx: FetchContext = { kno
       return fetchSmartRecruitersBoard(slug, ctx);
     case "usajobs":
       return fetchUsajobsBoard();
+    case "workday":
+      return fetchWorkdayBoard(slug, ctx);
   }
 }
 

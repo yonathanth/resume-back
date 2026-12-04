@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { candidateLanguages } from "../../src/services/jobs/candidate";
 import { cvLanguages, detectLanguage } from "../../src/services/jobs/language";
 import { normalizeSrPosting } from "../../src/services/jobs/sources/smartrecruiters";
-import { normalizeUsajobsItem, usajobsPeriod } from "../../src/services/jobs/sources/usajobs";
+import { isOpenToPublic, normalizeUsajobsItem, usajobsPeriod, type UsajobsItem } from "../../src/services/jobs/sources/usajobs";
 
 describe("language detection", () => {
   it.each([
@@ -112,6 +112,22 @@ describe("USAJOBS adapter", () => {
 
   it("skips announcements without a title or link", () => {
     expect(normalizeUsajobsItem({ MatchedObjectDescriptor: { PositionID: "x" } })).toBeNull();
+  });
+
+  it("keeps only announcements the public can apply to", () => {
+    const withPaths = (HiringPath?: string[]): UsajobsItem => ({
+      MatchedObjectDescriptor: {
+        PositionID: "x",
+        PositionTitle: "Program Analyst",
+        PositionURI: "https://www.usajobs.gov/job/1",
+        UserArea: { Details: { HiringPath } },
+      },
+    });
+    expect(isOpenToPublic(withPaths(["public", "vet"]))).toBe(true);
+    expect(isOpenToPublic(withPaths(undefined))).toBe(true);
+    expect(isOpenToPublic(withPaths(["fed-competitive", "mspouse"]))).toBe(false);
+    expect(normalizeUsajobsItem(withPaths(["fed-internal-search"]))).toBeNull();
+    expect(normalizeUsajobsItem(withPaths(["public"]))).not.toBeNull();
   });
 });
 

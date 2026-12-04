@@ -77,10 +77,13 @@ export class OnboardingCvNotFoundError extends Error {}
  * Fills the account's empty details from one of the user's CVs and records
  * what they came to do. `surface` is where the CV was made: "try" for the
  * public pages, "dashboard" for a CV made after uploading during onboarding.
+ * With `completeOnboarding: false` (a resume added for job matching) the
+ * details are filled but onboarding stays open, so it still asks what they're
+ * looking for and about job alerts.
  */
 export async function fillAccountFromCv(
   userId: string,
-  input: { cvDocumentId: string; flow: SignupIntent; surface: "try" | "dashboard" }
+  input: { cvDocumentId: string; flow: SignupIntent; surface: "try" | "dashboard"; completeOnboarding?: boolean }
 ): Promise<User> {
   const [user, document] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId } }),
@@ -107,7 +110,7 @@ export async function fillAccountFromCv(
   if (!user.signupSurface) data.signupSurface = input.surface;
 
   const merged = { ...user, ...patch };
-  const completesNow = !user.onboardingCompletedAt && hasEssentialDetails(merged);
+  const completesNow = input.completeOnboarding !== false && !user.onboardingCompletedAt && hasEssentialDetails(merged);
   if (completesNow) data.onboardingCompletedAt = new Date();
 
   const updated = Object.keys(data).length > 0 ? await prisma.user.update({ where: { id: userId }, data }) : user;

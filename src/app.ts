@@ -22,6 +22,7 @@ import { aiTestRoutes } from "./routes/aiTest.routes";
 import { occupationRoutes } from "./routes/occupation.routes";
 import { jobsRoutes } from "./routes/jobs.routes";
 import { jobsMatchRoutes } from "./routes/jobs-match.routes";
+import { jobsResumeRoutes } from "./routes/jobs-resume.routes";
 import { jobsTrackerRoutes } from "./routes/jobs-tracker.routes";
 import { notificationRoutes } from "./routes/notification.routes";
 import { activationRoutes } from "./routes/activation.routes";
@@ -81,6 +82,7 @@ export async function buildServer(options: { logger?: boolean } = {}) {
   await app.register(occupationRoutes);
   await app.register(jobsRoutes);
   await app.register(jobsMatchRoutes);
+  await app.register(jobsResumeRoutes);
   await app.register(jobsTrackerRoutes);
   await app.register(notificationRoutes);
   await app.register(activationRoutes);

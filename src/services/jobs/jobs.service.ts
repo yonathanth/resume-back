@@ -1,8 +1,11 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client";
+import { JOB_CATEGORIES, type JobCategory } from "./categories";
 
 export interface JobSearch {
   q?: string;
+  // A kind of work (see categories.ts): the title has one of its words.
+  category?: JobCategory;
   // ISO country code, or "EU" for anywhere in Europe.
   country?: string;
   workplace?: ("remote" | "hybrid" | "onsite")[];
@@ -54,6 +57,9 @@ export function buildJobWhere(search: Omit<JobSearch, "page" | "pageSize">): Pri
   // Every word must appear in the title or the company name.
   for (const word of (search.q ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 8)) {
     and.push({ OR: [{ title: { contains: word, mode: "insensitive" } }, { companyName: { contains: word, mode: "insensitive" } }] });
+  }
+  if (search.category) {
+    and.push({ OR: JOB_CATEGORIES[search.category].map((term) => ({ title: { contains: term, mode: "insensitive" as const } })) });
   }
   if (search.country) and.push({ countryCodes: { hasSome: expandCountries([search.country]) } });
   if (search.workplace?.length) and.push({ workplaceType: { in: search.workplace } });

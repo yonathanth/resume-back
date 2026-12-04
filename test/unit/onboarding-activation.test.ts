@@ -123,7 +123,7 @@ describe("lifecycle emails", () => {
     const welcome = welcomeEmail({ firstName: "<b>Sam</b>", intent: "tailor", actionUrl: "https://app.example/go/tailor", unsubscribeUrl: unsubscribe });
     expect(welcome.html).toContain("&lt;b&gt;Sam&lt;/b&gt;");
     expect(welcome.html).not.toContain("<b>Sam</b>");
-    expect(welcome.html).toContain("Tailor my CV");
+    expect(welcome.html).toContain("Tailor my resume");
     expect(welcome.text).toContain(unsubscribe);
 
     const nudge = firstCvNudgeEmail({ firstName: null, actionUrl: "https://app.example/go/create", unsubscribeUrl: unsubscribe });
@@ -132,6 +132,20 @@ describe("lifecycle emails", () => {
     const reminder = downloadReminderEmail({ firstName: "Sam", cvTitle: 'Nurse "CV"', actionUrl: "https://app.example/dashboard/editor/1", unsubscribeUrl: unsubscribe });
     expect(reminder.html).toContain("&quot;Nurse &quot;CV&quot;&quot;");
     expect(reminder.html).toContain(unsubscribe.replace("&", "&amp;"));
+  });
+
+  it("speak to job seekers, and to anyone who didn't say what they came for", () => {
+    const unsubscribe = "https://app.example/unsubscribe?u=1&t=2";
+    for (const intent of ["jobs", null] as const) {
+      const welcome = welcomeEmail({ firstName: "Sam", intent, actionUrl: "https://app.example/dashboard/jobs", unsubscribeUrl: unsubscribe });
+      expect(welcome.html).toContain("See my matches");
+      expect(welcome.text).toContain("See my matches: https://app.example/dashboard/jobs");
+    }
+    const jobsNudge = firstCvNudgeEmail({ firstName: "Sam", actionUrl: "https://app.example/dashboard/jobs", unsubscribeUrl: unsubscribe, forJobs: true });
+    expect(jobsNudge.subject).toBe("See the jobs that fit you");
+    expect(jobsNudge.text).toContain("Find my matches: https://app.example/dashboard/jobs");
+    const resumeNudge = firstCvNudgeEmail({ firstName: "Sam", actionUrl: "https://app.example/go/create", unsubscribeUrl: unsubscribe });
+    expect(resumeNudge.subject).toBe("Your resume is five minutes away");
   });
 });
 

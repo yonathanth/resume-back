@@ -13,6 +13,7 @@ export type ServerEventName =
   | "account_created" // first usable session: email confirmed, or first Google sign-in
   | "onboarding_completed"
   | "onboarding_from_cv" // a /try sign-up's details filled in from the CV they made
+  | "jobs_resume_added" // a resume uploaded for job matching (quick start or onboarding)
   | "cv_generated"
   | "pdf_downloaded"
   | "career_profile_created"

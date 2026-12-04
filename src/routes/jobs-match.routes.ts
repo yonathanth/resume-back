@@ -52,7 +52,8 @@ const preferencesSchema = z.object({
     .default(null),
   cvDocumentId: z.string().uuid().nullable().default(null),
   // Daily needs Pro; a Free user who picks it gets weekly (see alerts.service).
-  alertFrequency: z.enum(ALERT_FREQUENCIES).default("weekly"),
+  // Off until they choose: job alert emails are opt-in.
+  alertFrequency: z.enum(ALERT_FREQUENCIES).default("off"),
 });
 
 const pageSchema = z.object({

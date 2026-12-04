@@ -28,7 +28,8 @@ export function isPlanTier(value: string | null | undefined): value is PlanTier 
 
 export const SUBSCRIPTION_PRICES: Record<PaidTier, Record<BillingPeriod, number>> = {
   plus: { weekly: 4, monthly: 8, quarterly: 12 },
-  pro: { weekly: 8, monthly: 29, quarterly: 59 },
+  // $8 a week; $28 a month ($7/week); $48 for 3 months ($4/week).
+  pro: { weekly: 8, monthly: 28, quarterly: 48 },
 };
 
 /** The tiers on sale. Checkout and plan changes only accept these. */

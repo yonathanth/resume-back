@@ -32,8 +32,9 @@ export type WorkplaceType = "remote" | "hybrid" | "onsite" | "unknown";
 export type SalaryPeriod = "year" | "month" | "hour";
 
 // The boards we poll. lever_eu is Lever's EU data region (api.eu.lever.co).
-// usajobs is one "board" holding every US federal announcement.
-export const ATS_TYPES = ["greenhouse", "lever", "lever_eu", "ashby", "smartrecruiters", "usajobs"] as const;
+// usajobs is one "board" holding every US federal announcement. workday
+// boards are "<tenant>.<wdN>/<site>" (sources/workday.ts).
+export const ATS_TYPES = ["greenhouse", "lever", "lever_eu", "ashby", "smartrecruiters", "usajobs", "workday"] as const;
 export type AtsType = (typeof ATS_TYPES)[number];
 
 export interface BoardResult {

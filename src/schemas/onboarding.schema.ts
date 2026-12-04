@@ -4,13 +4,16 @@ import { z } from "zod";
 // acquisitionSource, signupSurface). Plain strings in the database, like the
 // rest of this schema; these lists are the only values the API accepts.
 
-export const SIGNUP_INTENTS = ["create", "tailor", "improve"] as const;
+// "jobs": find jobs that fit them (job matching); the rest are the resume flows.
+export const SIGNUP_INTENTS = ["jobs", "create", "tailor", "improve"] as const;
 export type SignupIntent = (typeof SIGNUP_INTENTS)[number];
 
 export const CAREER_STAGES = ["student", "entry", "mid", "senior", "career_change"] as const;
 export type CareerStage = (typeof CAREER_STAGES)[number];
 
-export const ACQUISITION_SOURCES = ["search", "social", "telegram", "friend", "school", "ad", "other"] as const;
+// "telegram" is no longer offered (it was for the Ethiopian market) but stays
+// valid for answers already saved.
+export const ACQUISITION_SOURCES = ["search", "social", "linkedin", "reddit", "telegram", "friend", "school", "ad", "other"] as const;
 export type AcquisitionSource = (typeof ACQUISITION_SOURCES)[number];
 
 export const SIGNUP_SURFACES = ["dashboard", "try"] as const;

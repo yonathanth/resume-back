@@ -11,6 +11,9 @@ describe("job locations", () => {
   it.each([
     ["San Francisco, CA", ["US"]],
     ["Remote (US)", ["US"]],
+    ["Anywhere in Spain", ["ES"]],
+    ["Remote (Anywhere in the US)", ["US"]],
+    ["Anywhere in Europe", ["EU"]],
     ["Berlin, Germany", ["DE"]],
     ["London, UK", ["GB"]],
     ["Toronto, ON", ["CA"]],
@@ -200,6 +203,14 @@ describe("job search filters", () => {
     const where = buildJobWhere({ q: "backend  stripe" }) as { AND: object[] };
     expect(where.AND[0]).toEqual({ closedAt: null });
     expect(where.AND).toHaveLength(3);
+  });
+
+  it("a kind of work: any of its words in the title", () => {
+    const where = buildJobWhere({ category: "healthcare" }) as { AND: { OR?: { title: { contains: string } }[] }[] };
+    const terms = where.AND[1].OR!.map((o) => o.title.contains);
+    expect(terms).toContain("nurse");
+    expect(terms).toContain("pharmac");
+    expect(buildJobWhere({}) as { AND: object[] }).toEqual({ AND: [{ closedAt: null }] });
   });
 });
 

@@ -141,7 +141,7 @@ const envSchema = z.object({
   // AI with VERTEX_API_KEY / VERTEX_PROJECT, whatever AI_PROVIDER is.
   EMBEDDING_MODEL: z.string().default("gemini-embedding-001"),
   EMBEDDING_LOCATION: z.string().default("us-central1"),
-  // Most open jobs kept per board (SmartRecruiters, USAJOBS): the newest in our
+  // Most open jobs kept per board (SmartRecruiters; USAJOBS has its own limit): the newest in our
   // market. Keeps one huge employer from crowding everyone else out. Raise on
   // a server with room.
   JOBS_MAX_PER_BOARD: z.coerce.number().int().positive().default(1500),
