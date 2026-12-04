@@ -3,7 +3,7 @@ import { prisma } from "../../db/client";
 import { findOneTimeProductByProductId, isCvUnlockProduct, isPlanTier, type OneTimeProduct } from "../billing/plans";
 import { releasePayLaterStart } from "../entitlement.service";
 import { dodo, dodoErrorMessage } from "./client";
-import { cancelSubscriptionNow } from "./subscription.service";
+import { cancelSubscriptionAtPeriodEnd, cancelSubscriptionNow, getSubscription } from "./subscription.service";
 import { applySubscriptionSnapshot } from "./subscription-sync.service";
 
 /**
@@ -99,6 +99,18 @@ export async function fulfillOneTimePayment(payment: DodoPaymentSnapshot): Promi
         expiresAt: null,
       },
     });
+    // Lifetime replaces a subscription they had: it stops renewing (they keep
+    // the period they paid for), so they're never charged for both. A failure
+    // here doesn't undo the purchase; the subscription can still be cancelled
+    // from their plan settings.
+    if (user.subscriptionProvider === "DODO" && user.dodoSubscriptionId && !user.subscriptionCancelAtPeriodEnd) {
+      try {
+        await cancelSubscriptionAtPeriodEnd(user.dodoSubscriptionId);
+        await applySubscriptionSnapshot(await getSubscription(user.dodoSubscriptionId));
+      } catch (err) {
+        console.error(`Pro Lifetime for ${user.id}: couldn't stop subscription ${user.dodoSubscriptionId} renewing`, err);
+      }
+    }
     return user.id;
   }
 

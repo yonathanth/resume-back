@@ -98,6 +98,26 @@ export function planChangeTiming(fromTier: "plus" | "pro", toTier: "plus" | "pro
   return fromTier === "plus" && toTier === "pro" ? "now" : "renewal";
 }
 
+const PERIOD_RANK: Record<string, number> = { weekly: 1, monthly: 2, quarterly: 3 };
+
+/**
+ * Plan changes only go up: from Plus to Pro (any period), or within Pro to a
+ * longer period (weekly → monthly → 3 months). The plan they're on is allowed
+ * only to undo a scheduled cancellation. A retired product (no known period)
+ * can move to any Pro period. Going down means cancelling and choosing again.
+ */
+export function isAllowedPlanChange(
+  from: { tier: "plus" | "pro"; period: string | null },
+  to: { tier: "plus" | "pro"; period: string },
+  cancelScheduled: boolean,
+): boolean {
+  if (to.tier !== "pro") return false;
+  if (from.tier === "plus" || from.period === null) return true;
+  const fromRank = PERIOD_RANK[from.period] ?? 0;
+  const toRank = PERIOD_RANK[to.period] ?? 0;
+  return toRank > fromRank || (toRank === fromRank && cancelScheduled);
+}
+
 const changeRequest = (productId: string, timing: PlanChangeTiming): UpdateSubscriptionPlanReq => ({
     product_id: productId,
     quantity: 1,
