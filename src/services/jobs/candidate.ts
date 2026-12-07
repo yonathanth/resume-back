@@ -157,6 +157,20 @@ async function matchingProfile(userId: string, profileId: string | null) {
 }
 
 /**
+ * The job titles matching reads. Once they've saved preferences, exactly the
+ * ones they chose (removing one removes it, even the last). Before that, any
+ * they have, else their onboarding professions or occupation.
+ */
+export function effectiveTargetTitles(
+  prefs: { targetTitles: string[]; preferencesSavedAt: Date | null } | null,
+  user: { professions: string[]; occupationTitle: string | null },
+): string[] {
+  if (prefs?.preferencesSavedAt || prefs?.targetTitles.length) return prefs.targetTitles;
+  if (user.professions.length) return user.professions;
+  return user.occupationTitle ? [user.occupationTitle] : [];
+}
+
+/**
  * Builds the user's candidate profile, or null when there's nothing to match
  * on yet (no CV and no target titles).
  */
@@ -169,13 +183,7 @@ export async function loadCandidate(userId: string): Promise<CandidateProfile | 
   const profile = await matchingProfile(userId, prefs?.careerProfileId ?? null);
   const { cv, chosenMissing } = profile ? { cv: null, chosenMissing: false } : await matchingCv(userId, prefs?.cvDocumentId ?? null);
   const content = ((profile ?? cv)?.content ?? {}) as Record<string, unknown>;
-  const targetTitles = prefs?.targetTitles.length
-    ? prefs.targetTitles
-    : user.professions.length
-      ? user.professions
-      : user.occupationTitle
-        ? [user.occupationTitle]
-        : [];
+  const targetTitles = effectiveTargetTitles(prefs, user);
   const cvText = profile || cv ? cvPlainText(content) : "";
   if (!cvText && targetTitles.length === 0) return null;
 

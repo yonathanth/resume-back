@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cvDisplayName, pickFallbackCv } from "../../src/services/jobs/candidate";
+import { cvDisplayName, effectiveTargetTitles, pickFallbackCv } from "../../src/services/jobs/candidate";
 import { locationFilter } from "../../src/services/jobs/match.service";
 import { isMetroKey, jobInMetro, METROS, resolveMetros } from "../../src/services/jobs/metros";
 
@@ -83,6 +83,22 @@ describe("where matches come from", () => {
 
   it("ignores cities it doesn't know", () => {
     expect(filter({ metros: ["us-atlantis"] }).sql).toBe("TRUE");
+  });
+});
+
+describe("the job titles matching reads", () => {
+  const user = { professions: ["Aerospace Engineer"], occupationTitle: "Engineer" };
+
+  it("falls back on onboarding until they've saved preferences", () => {
+    expect(effectiveTargetTitles(null, user)).toEqual(["Aerospace Engineer"]);
+    expect(effectiveTargetTitles({ targetTitles: [], preferencesSavedAt: null }, user)).toEqual(["Aerospace Engineer"]);
+    expect(effectiveTargetTitles(null, { professions: [], occupationTitle: "Engineer" })).toEqual(["Engineer"]);
+  });
+
+  it("uses exactly what they saved, even no titles at all", () => {
+    const savedAt = new Date();
+    expect(effectiveTargetTitles({ targetTitles: [], preferencesSavedAt: savedAt }, user)).toEqual([]);
+    expect(effectiveTargetTitles({ targetTitles: ["Product Manager"], preferencesSavedAt: savedAt }, user)).toEqual(["Product Manager"]);
   });
 });
 

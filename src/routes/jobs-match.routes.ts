@@ -7,7 +7,7 @@ import { resolveAccess } from "../services/access.service";
 import type { JobFitAnalysis } from "../services/ai";
 import { EmbeddingsUnavailableError } from "../services/ai/embeddings";
 import { ALERT_FREQUENCIES } from "../services/jobs/alerts.service";
-import { loadCandidate, SENIORITY_LEVELS } from "../services/jobs/candidate";
+import { effectiveTargetTitles, loadCandidate, SENIORITY_LEVELS } from "../services/jobs/candidate";
 import { isMetroKey } from "../services/jobs/metros";
 import {
   analyzeFit,
@@ -123,6 +123,7 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
           cvDocumentId: true,
           careerProfileId: true,
           alertFrequency: true,
+          preferencesSavedAt: true,
         },
       }),
       prisma.user.findUnique({ where: { id: userId }, select: { professions: true, occupationTitle: true } }),
@@ -137,11 +138,14 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
       matchesState(userId),
     ]);
     const defaults = preferencesSchema.parse({});
+    const { preferencesSavedAt, ...preferences } = prefs ?? { ...defaults, preferencesSavedAt: null };
     return reply.send({
       data: {
-        preferences: prefs ?? defaults,
-        // Pre-fills the titles field before the user has saved preferences.
-        suggestedTitles: user?.professions.length ? user.professions : user?.occupationTitle ? [user.occupationTitle] : [],
+        preferences,
+        // Pre-fills the titles field until they've saved preferences. After
+        // that their titles are what they chose: removing the last one must
+        // not bring their onboarding professions back.
+        suggestedTitles: preferencesSavedAt || !user ? [] : effectiveTargetTitles(null, user),
         // CVs matching can read; the most recent one with content is used when none is chosen.
         cvs: cvs
           .filter((cv) => cvPlainText(cv.content).length > 80)
@@ -178,7 +182,8 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
       if (!owned) return sendError(reply, 404, "NOT_FOUND", "Career profile not found");
       if (!(await hasJobsPro(request.userId))) return sendJobsProRequired(reply, "Matching on a career profile is part of Pro.");
     }
-    await prisma.jobPreferences.upsert({ where: { userId: request.userId }, create: { userId: request.userId, ...data }, update: data });
+    const saved = { ...data, preferencesSavedAt: new Date() };
+    await prisma.jobPreferences.upsert({ where: { userId: request.userId }, create: { userId: request.userId, ...saved }, update: saved });
     return reply.send({ data: { preferences: data, matches: await matchesState(request.userId) }, error: null });
   });
 
