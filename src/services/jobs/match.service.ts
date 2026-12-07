@@ -270,7 +270,10 @@ export async function refreshMatches(userId: string): Promise<RefreshResult> {
       FROM unnest(${keepIds}::text[], ${scored.map((j) => j.score)}::int[], ${scored.map((j) => j.similarity)}::float8[],
                   ${scored.map((j) => j.reason)}::text[], ${scored.map((j) => j.rankedByAi)}::bool[]) AS v(job_id, score, similarity, reason, ranked)
       ON CONFLICT ("userId", "jobId") DO UPDATE SET
-        score = EXCLUDED.score,
+        -- A full fit analysis (made for this same profile) read the whole
+        -- posting: its score stands, so the list and the job page agree.
+        score = CASE WHEN "JobMatch".analysis IS NOT NULL AND "JobMatch"."profileHash" = EXCLUDED."profileHash"
+                     THEN "JobMatch".score ELSE EXCLUDED.score END,
         similarity = EXCLUDED.similarity,
         reason = CASE WHEN EXCLUDED."rankedByAi" THEN EXCLUDED.reason ELSE "JobMatch".reason END,
         "rankedByAi" = "JobMatch"."rankedByAi" OR EXCLUDED."rankedByAi",
