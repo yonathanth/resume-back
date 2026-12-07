@@ -81,6 +81,10 @@ export interface CandidateProfile {
   careerProfileId: string | null;
   /** What the matches read: a resume, a career profile, or only job titles (poor matches: worth asking for a resume). */
   basedOn: MatchingBasis;
+  /** The name of the resume or profile matched on, to show the user. Null when matching on titles. */
+  basedOnName: string | null;
+  /** They chose a resume that has since been deleted: matching fell back, and they should choose again. */
+  chosenResumeMissing: boolean;
   /** Languages they can work in (ISO 639-1): English, those their CV lists, and the one it's written in. */
   languages: string[];
 }
@@ -106,19 +110,35 @@ export function candidateLanguages(listed: unknown, cvText: string): string[] {
   return [...langs].sort();
 }
 
-/** The CV matching reads: the one chosen in preferences, else the most recently edited one with content. */
-async function matchingCv(userId: string, chosenId: string | null) {
+type MatchingCvRow = { id: string; title: string | null; content: unknown; jobId: string | null };
+
+/** What the user calls a CV: its name, else the headline inside it. */
+export function cvDisplayName(cv: { title: string | null; content: unknown }): string {
+  const headline = ((cv.content ?? {}) as { personal?: { title?: unknown } }).personal?.title;
+  return cv.title?.trim() || (typeof headline === "string" && headline.trim()) || "Untitled resume";
+}
+
+/**
+ * The resume to fall back on when none is chosen (newest first): one with
+ * content that wasn't tailored for a single job, else any with content.
+ */
+export function pickFallbackCv<T extends { content: unknown; jobId: string | null }>(newestFirst: T[]): T | null {
+  const usable = newestFirst.filter((cv) => cvPlainText(cv.content).length > 80);
+  return usable.find((cv) => !cv.jobId) ?? usable[0] ?? null;
+}
+
+/**
+ * The CV matching reads: the one chosen in preferences, else a fallback.
+ * `chosenMissing` says a chosen CV has been deleted (the user should pick again).
+ */
+async function matchingCv(userId: string, chosenId: string | null): Promise<{ cv: MatchingCvRow | null; chosenMissing: boolean }> {
+  const select = { id: true, title: true, content: true, jobId: true } as const;
   if (chosenId) {
-    const chosen = await prisma.cVDocument.findFirst({ where: { id: chosenId, userId }, select: { id: true, content: true } });
-    if (chosen) return chosen;
+    const chosen = await prisma.cVDocument.findFirst({ where: { id: chosenId, userId }, select });
+    if (chosen) return { cv: chosen, chosenMissing: false };
   }
-  const recent = await prisma.cVDocument.findMany({
-    where: { userId },
-    orderBy: { updatedAt: "desc" },
-    take: 10,
-    select: { id: true, content: true },
-  });
-  return recent.find((cv) => cvPlainText(cv.content).length > 80) ?? null;
+  const recent = await prisma.cVDocument.findMany({ where: { userId }, orderBy: { updatedAt: "desc" }, take: 20, select });
+  return { cv: pickFallbackCv(recent), chosenMissing: Boolean(chosenId) };
 }
 
 /**
@@ -128,12 +148,12 @@ async function matchingCv(userId: string, chosenId: string | null) {
 async function matchingProfile(userId: string, profileId: string | null) {
   if (!profileId) return null;
   const [profile, access] = await Promise.all([
-    prisma.careerProfile.findFirst({ where: { id: profileId, userId }, select: { id: true, content: true } }),
+    prisma.careerProfile.findFirst({ where: { id: profileId, userId }, select: { id: true, title: true, content: true } }),
     resolveAccess(userId),
   ]);
   if (!profile || !access?.isPaid) return null;
   const content = profileContentToCvContent(readProfileContent(profile.content));
-  return cvPlainText(content).length > 80 ? { id: profile.id, content } : null;
+  return cvPlainText(content).length > 80 ? { id: profile.id, title: profile.title, content } : null;
 }
 
 /**
@@ -147,7 +167,7 @@ export async function loadCandidate(userId: string): Promise<CandidateProfile | 
   ]);
   if (!user) return null;
   const profile = await matchingProfile(userId, prefs?.careerProfileId ?? null);
-  const cv = profile ? null : await matchingCv(userId, prefs?.cvDocumentId ?? null);
+  const { cv, chosenMissing } = profile ? { cv: null, chosenMissing: false } : await matchingCv(userId, prefs?.cvDocumentId ?? null);
   const content = ((profile ?? cv)?.content ?? {}) as Record<string, unknown>;
   const targetTitles = prefs?.targetTitles.length
     ? prefs.targetTitles
@@ -165,9 +185,21 @@ export async function loadCandidate(userId: string): Promise<CandidateProfile | 
   const languages = candidateLanguages(content.languages, cvText);
   // Filters are part of the hash: changing them means a new set of matches.
   const filters = prefs
-    ? [prefs.countries, prefs.workplaceTypes, prefs.employmentTypes, prefs.salaryMin, prefs.salaryCurrency, languages]
+    ? [prefs.countries, prefs.workplaceTypes, prefs.employmentTypes, prefs.salaryMin, prefs.salaryCurrency, languages, prefs.metros, prefs.includeRemote]
     : [languages];
   const hash = createHash("sha256").update(JSON.stringify([text, filters])).digest("hex").slice(0, 32);
   const basedOn: MatchingBasis = profile ? "profile" : cv ? "resume" : "titles";
-  return { text, hash, seniority, targetTitles, cvDocumentId: cv?.id ?? null, careerProfileId: profile?.id ?? null, basedOn, languages };
+  const basedOnName = profile ? profile.title : cv ? cvDisplayName(cv) : null;
+  return {
+    text,
+    hash,
+    seniority,
+    targetTitles,
+    cvDocumentId: cv?.id ?? null,
+    careerProfileId: profile?.id ?? null,
+    basedOn,
+    basedOnName,
+    chosenResumeMissing: chosenMissing,
+    languages,
+  };
 }

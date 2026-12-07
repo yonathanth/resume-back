@@ -802,6 +802,12 @@ model JobPreferences {
   targetTitles    String[]  @default([])
   // ISO country codes, or "EU" for anywhere in Europe. Empty: anywhere in our market.
   countries       String[]  @default([])
+  // Cities to narrow matches to (keys from services/jobs/metros.ts). Empty:
+  // anywhere in `countries`. When set, a job must be in one of them, unless
+  // it's remote and includeRemote is on.
+  metros          String[]  @default([])
+  // With metros set: also match remote jobs open in their countries.
+  includeRemote   Boolean   @default(true)
   // remote | hybrid | onsite. Empty: any.
   workplaceTypes  String[]  @default([])
   // full_time | part_time | contract | internship | temporary. Empty: any.
@@ -811,6 +817,10 @@ model JobPreferences {
   // Lowest acceptable yearly salary, in salaryCurrency.
   salaryMin       Int?
   salaryCurrency  String?
+  // The resume matching reads. Set when they choose one, and pinned the first
+  // time matches are worked out, so editing another CV never changes it. If
+  // it's deleted, matching falls back (to their newest resume) and the app
+  // asks them to choose again.
   cvDocumentId    String?
   // Pro: match on one of their career profiles instead of a CV. Takes
   // precedence over cvDocumentId while they're on a paid plan; ignored (the

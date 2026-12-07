@@ -8,6 +8,7 @@ import type { JobFitAnalysis } from "../services/ai";
 import { EmbeddingsUnavailableError } from "../services/ai/embeddings";
 import { ALERT_FREQUENCIES } from "../services/jobs/alerts.service";
 import { loadCandidate, SENIORITY_LEVELS } from "../services/jobs/candidate";
+import { isMetroKey } from "../services/jobs/metros";
 import {
   analyzeFit,
   listMatches,
@@ -40,6 +41,10 @@ const preferencesSchema = z.object({
     .array(z.string().regex(/^[A-Za-z]{2}$/, "countries must be 2-letter codes (or EU)").transform((c) => c.toUpperCase()))
     .max(15)
     .default([]),
+  // Cities (services/jobs/metros.ts) to narrow matches to.
+  metros: z.array(z.string().refine(isMetroKey, "Unknown city")).max(10).default([]),
+  // With cities chosen: also match remote jobs open in their countries.
+  includeRemote: z.boolean().default(true),
   workplaceTypes: z.array(z.enum(WORKPLACE)).max(3).default([]),
   employmentTypes: z.array(z.enum(EMPLOYMENT)).max(5).default([]),
   seniority: z.enum(SENIORITY_LEVELS).nullable().default(null),
@@ -108,6 +113,8 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
         select: {
           targetTitles: true,
           countries: true,
+          metros: true,
+          includeRemote: true,
           workplaceTypes: true,
           employmentTypes: true,
           seniority: true,
@@ -123,7 +130,7 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
         where: { userId },
         orderBy: { updatedAt: "desc" },
         take: 20,
-        select: { id: true, title: true, content: true, updatedAt: true },
+        select: { id: true, title: true, content: true, jobId: true, updatedAt: true },
       }),
       // Career profiles they can match on (Pro); listed on every plan so Free sees what Pro adds.
       prisma.careerProfile.findMany({ where: { userId }, orderBy: { updatedAt: "desc" }, take: 20, select: { id: true, title: true, updatedAt: true } }),
@@ -140,7 +147,14 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
           .filter((cv) => cvPlainText(cv.content).length > 80)
           .map((cv) => {
             const personal = ((cv.content ?? {}) as { personal?: { title?: unknown } }).personal;
-            return { id: cv.id, title: cv.title, headline: typeof personal?.title === "string" ? personal.title : null, updatedAt: cv.updatedAt };
+            return {
+              id: cv.id,
+              title: cv.title,
+              headline: typeof personal?.title === "string" ? personal.title : null,
+              // Tailored for one listed job: a poor choice to match every job on.
+              tailored: cv.jobId !== null,
+              updatedAt: cv.updatedAt,
+            };
           }),
         careerProfiles: profiles,
         matches: state,
@@ -154,7 +168,7 @@ export async function jobsMatchRoutes(app: FastifyInstance) {
     if (!parsed.success) {
       return sendError(reply, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Invalid preferences");
     }
-    const data = { ...parsed.data, targetTitles: [...new Set(parsed.data.targetTitles)], countries: [...new Set(parsed.data.countries)] };
+    const data = { ...parsed.data, targetTitles: [...new Set(parsed.data.targetTitles)], countries: [...new Set(parsed.data.countries)], metros: [...new Set(parsed.data.metros)] };
     if (data.cvDocumentId) {
       const owned = await prisma.cVDocument.findFirst({ where: { id: data.cvDocumentId, userId: request.userId }, select: { id: true } });
       if (!owned) return sendError(reply, 404, "NOT_FOUND", "CV not found");
