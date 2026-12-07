@@ -115,8 +115,10 @@ export async function jobsResumeRoutes(app: FastifyInstance) {
     // The resume matching reads from now on. A first-time setup also gets its
     // job title as the role to look for, and alerts off until they choose
     // (onboarding asks; the column's default would turn them on).
-    const existing = await prisma.jobPreferences.findUnique({ where: { userId }, select: { targetTitles: true } });
-    const targetTitles = existing?.targetTitles.length ? existing.targetTitles : headline ? [headline.slice(0, 80)] : [];
+    // Titles they saved themselves stay as they are, even none.
+    const existing = await prisma.jobPreferences.findUnique({ where: { userId }, select: { targetTitles: true, preferencesSavedAt: true } });
+    const targetTitles =
+      existing?.preferencesSavedAt || existing?.targetTitles.length ? existing.targetTitles : headline ? [headline.slice(0, 80)] : [];
     await prisma.jobPreferences.upsert({
       where: { userId },
       create: { userId, cvDocumentId: document.id, targetTitles, alertFrequency: "off" },

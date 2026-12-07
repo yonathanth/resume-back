@@ -6,6 +6,7 @@ import { withAiUsageContext } from "../ai/usage";
 import { jobLevel, loadCandidate, SENIORITY_LEVELS, type CandidateProfile, type MatchingBasis, type Seniority } from "./candidate";
 import { htmlToText } from "./html";
 import { expandCountries } from "./jobs.service";
+import { metroPatterns, resolveMetros } from "./metros";
 
 // Job matching, in three passes:
 // 1. Retrieve: the open jobs nearest the candidate's vector, within their
@@ -136,14 +137,35 @@ async function ensureCandidateEmbedding(userId: string, candidate: CandidateProf
     WHERE "userId" = ${userId}`;
 }
 
+/**
+ * Where a job must be, as SQL on "Job" j. Without cities: in their countries
+ * (any, when none are chosen). With cities: in one of them, or, when they
+ * keep remote on, remote and open in their countries (the cities' countries
+ * when they chose none).
+ */
+export function locationFilter(prefs: { countries: string[]; metros: string[]; includeRemote: boolean }): Prisma.Sql {
+  const metros = resolveMetros(prefs.metros);
+  if (!metros.length) {
+    if (!prefs.countries.length) return Prisma.sql`TRUE`;
+    return Prisma.sql`j."countryCodes" && ${expandCountries(prefs.countries)}::text[]`;
+  }
+  const inMetro = Prisma.join(
+    metros.map((m) => Prisma.sql`(j."countryCodes" && ${[m.country]}::text[] AND j."locationText" ILIKE ANY(${metroPatterns(m)}::text[]))`),
+    " OR ",
+  );
+  if (!prefs.includeRemote) return Prisma.sql`(${inMetro})`;
+  const remoteIn = expandCountries(prefs.countries.length ? prefs.countries : [...new Set(metros.map((m) => m.country))]);
+  return Prisma.sql`((${inMetro}) OR (j."workplaceType" = 'remote' AND j."countryCodes" && ${remoteIn}::text[]))`;
+}
+
 async function retrieve(
   userId: string,
-  prefs: { countries: string[]; workplaceTypes: string[]; employmentTypes: string[] },
+  prefs: { countries: string[]; metros: string[]; includeRemote: boolean; workplaceTypes: string[]; employmentTypes: string[] },
   languages: string[],
   maxAgeDays: number,
 ): Promise<RetrievedJob[]> {
   const since = new Date(Date.now() - maxAgeDays * DAY_MS);
-  const countries = prefs.countries.length ? expandCountries(prefs.countries) : null;
+  const where = locationFilter(prefs);
   // Jobs that don't say remote/hybrid/on-site are kept unless only remote is wanted.
   const workplace = prefs.workplaceTypes.length
     ? prefs.workplaceTypes.length === 1 && prefs.workplaceTypes[0] === "remote"
@@ -161,7 +183,7 @@ async function retrieve(
     FROM "Job" j, "JobPreferences" p
     WHERE p."userId" = ${userId}
       AND j."closedAt" IS NULL AND j.embedding IS NOT NULL
-      AND (${countries}::text[] IS NULL OR j."countryCodes" && ${countries}::text[])
+      AND ${where}
       AND (${workplace}::text[] IS NULL OR j."workplaceType" = ANY(${workplace}::text[]))
       AND (${employment}::text[] IS NULL OR j."employmentType" = ANY(${employment}::text[])
            OR (j."employmentType" IS NULL AND ${employmentAllowsUnstated}))
@@ -256,7 +278,16 @@ export async function refreshMatches(userId: string): Promise<RefreshResult> {
         "analyzedAt" = CASE WHEN "JobMatch"."profileHash" = EXCLUDED."profileHash" THEN "JobMatch"."analyzedAt" END,
         "profileHash" = EXCLUDED."profileHash",
         "updatedAt" = now()`,
-    prisma.jobPreferences.update({ where: { userId }, data: { profileHash: hash, matchedAt: new Date() } }),
+    // The first matches pin the resume they were made from, so editing
+    // another CV later doesn't quietly change what matching reads.
+    prisma.jobPreferences.update({
+      where: { userId },
+      data: {
+        profileHash: hash,
+        matchedAt: new Date(),
+        ...(prefs.cvDocumentId === null && candidate.basedOn === "resume" ? { cvDocumentId: candidate.cvDocumentId } : {}),
+      },
+    }),
   ]);
   return { matched: scored.length, aiRanked };
 }
@@ -267,6 +298,10 @@ export interface MatchesState {
   matchedAt: Date | null;
   /** What matching reads: a resume, a career profile (Pro), or only their job titles. Null with nothing to match on. */
   basedOn: MatchingBasis | null;
+  /** The resume or career profile matched on, by name. Null when matching on titles or nothing. */
+  source: { kind: "resume" | "profile"; id: string; name: string } | null;
+  /** The resume they chose was deleted: matching uses `source` for now and they should choose again. */
+  chosenResumeMissing: boolean;
 }
 
 /** Whether the stored matches are current. Cheap: no AI, no embedding. */
@@ -275,9 +310,16 @@ export async function matchesState(userId: string): Promise<MatchesState> {
     loadCandidate(userId),
     prisma.jobPreferences.findUnique({ where: { userId }, select: { profileHash: true, matchedAt: true } }),
   ]);
-  if (!candidate) return { status: "needs_profile", matchedAt: prefs?.matchedAt ?? null, basedOn: null };
+  if (!candidate) return { status: "needs_profile", matchedAt: prefs?.matchedAt ?? null, basedOn: null, source: null, chosenResumeMissing: false };
   const fresh = prefs?.matchedAt && prefs.profileHash === candidate.hash && Date.now() - prefs.matchedAt.getTime() < MATCHES_STALE_AFTER_MS;
-  return { status: fresh ? "ready" : "stale", matchedAt: prefs?.matchedAt ?? null, basedOn: candidate.basedOn };
+  const sourceId = candidate.careerProfileId ?? candidate.cvDocumentId;
+  return {
+    status: fresh ? "ready" : "stale",
+    matchedAt: prefs?.matchedAt ?? null,
+    basedOn: candidate.basedOn,
+    source: sourceId && candidate.basedOnName ? { kind: candidate.careerProfileId ? "profile" : "resume", id: sourceId, name: candidate.basedOnName } : null,
+    chosenResumeMissing: candidate.chosenResumeMissing,
+  };
 }
 
 const MATCH_JOB_SELECT = {

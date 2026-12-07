@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getJob, searchJobs } from "../services/jobs/jobs.service";
 import { JOB_CATEGORY_KEYS } from "../services/jobs/categories";
+import { METROS } from "../services/jobs/metros";
 import { sendError } from "../utils/http-error";
 import { prisma } from "../db/client";
 
@@ -40,6 +41,12 @@ export async function jobsRoutes(app: FastifyInstance) {
       return sendError(reply, 400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Invalid query");
     }
     return reply.send({ data: await searchJobs(parsed.data), error: null });
+  });
+
+  // The cities job preferences can narrow matches to. Fixed list: cache a day.
+  app.get("/api/v1/jobs/metros", async (_request, reply) => {
+    reply.header("Cache-Control", "public, max-age=86400");
+    return reply.send({ data: { items: METROS.map(({ key, name, country }) => ({ key, name, country })) }, error: null });
   });
 
   // Open jobs for the site's sitemaps: ids and last change, SITEMAP_PAGE_SIZE
