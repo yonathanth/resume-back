@@ -914,3 +914,60 @@ model CoverLetter {
 
   @@index([userId, jobId])
 }
+
+// ---------------------------------------------------------------- social watch
+// Telegram alerts when watched creators post (services/socialWatch). Accounts
+// are managed in the admin dashboard; settings and secrets live in
+// PlatformSetting ("socialWatch", "socialWatchSecrets").
+
+model SocialWatchAccount {
+  id            String    @id @default(uuid())
+  // youtube | instagram
+  platform      String
+  // As the admin typed it, normalized: "@handle" or "UC…" for YouTube, the username for Instagram.
+  handle        String
+  // YouTube channel ID, once resolved.
+  externalId    String?
+  displayName   String?
+  active        Boolean   @default(true)
+  // False until the first successful check, which stores existing posts without alerting.
+  seeded        Boolean   @default(false)
+  // Set when a check starts (it also claims the account, so two servers never
+  // check the same one at once), and when one last succeeded.
+  lastCheckedAt DateTime?
+  lastSuccessAt DateTime?
+  lastPostAt    DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  posts         SocialWatchPost[]
+
+  @@unique([platform, handle])
+  @@index([platform, active, lastCheckedAt])
+}
+
+model SocialWatchPost {
+  id             String             @id @default(uuid())
+  accountId      String
+  account        SocialWatchAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  platform       String
+  // The video/media ID on the platform.
+  externalId     String
+  title          String?
+  url            String
+  // video | short | reel | post | carousel
+  kind           String
+  publishedAt    DateTime
+  firstSeenAt    DateTime           @default(now())
+  views          Int?
+  likes          Int?
+  comments       Int?
+  statsUpdatedAt DateTime?
+  // When the "new post" and "taking off" alerts went out (null: not sent).
+  alertedAt      DateTime?
+  hotAlertedAt   DateTime?
+
+  @@unique([platform, externalId])
+  @@index([accountId, publishedAt])
+  @@index([alertedAt])
+}

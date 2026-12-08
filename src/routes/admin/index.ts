@@ -22,6 +22,7 @@ import { adminAuditRoutes } from "./audit.routes";
 import { adminInsightsRoutes } from "./insights.routes";
 import { adminFeedbackRoutes } from "./feedback.routes";
 import { adminJobsRoutes } from "./jobs.routes";
+import { adminSocialWatchRoutes } from "./socialWatch.routes";
 
 // Every /api/v1/admin route except the sign-in itself runs behind:
 //   1. requireAuth — valid access token, account exists and isn't suspended
@@ -129,5 +130,6 @@ export async function adminRoutes(app: FastifyInstance) {
     await scope.register(adminInsightsRoutes);
     await scope.register(adminFeedbackRoutes);
     await scope.register(adminJobsRoutes);
+    await scope.register(adminSocialWatchRoutes);
   });
 }

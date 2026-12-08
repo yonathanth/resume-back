@@ -55,15 +55,20 @@ jobs:
             # Build backend
             npm run build
 
-            # Apply database migrations
-            npm run migrate:deploy
+            # The steps that read DATABASE_URL run with a clean environment, so only
+            # this app's .env is used. This server hosts other apps, a shell here can
+            # carry their variables, and dotenv never overrides a variable that's
+            # already set: on 2026-12-07 `pm2 restart --update-env` pointed the API at
+            # another app's database. The same leak would send migrations there.
+            CLEAN_ENV="env -i HOME=$HOME PATH=$PATH"
 
-            # Start or restart PM2
-            if pm2 describe gomoxie-backend > /dev/null 2>&1; then
-              pm2 restart gomoxie-backend --update-env
-            else
-              PORT=4030 pm2 start npm --name "gomoxie-backend" -- run start
-            fi
+            # Apply database migrations
+            $CLEAN_ENV npm run migrate:deploy
+
+            # (Re)create the PM2 process from that clean environment every deploy.
+            # Never `pm2 restart --update-env`: it copies this shell's variables into the app.
+            pm2 delete gomoxie-backend > /dev/null 2>&1 || true
+            $CLEAN_ENV PORT=4030 pm2 start npm --name "gomoxie-backend" -- run start
 
             pm2 save
 

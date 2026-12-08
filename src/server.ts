@@ -4,6 +4,7 @@ import { startDeliveryRecovery } from "./services/notification.service";
 import { startLifecycleEmails } from "./services/lifecycle.service";
 import { startJobIngestion } from "./services/jobs/ingest.service";
 import { startJobAlerts } from "./services/jobs/alerts.service";
+import { startSocialWatch } from "./services/socialWatch/runner";
 import { checkPdfRenderer } from "./services/render.service";
 import { warmTemplateThumbs } from "./routes/template.routes";
 
@@ -32,6 +33,8 @@ async function start() {
   startJobIngestion();
   // Job alert emails (off until JOB_ALERTS_ENABLED=true).
   startJobAlerts();
+  // Telegram alerts when watched creators post (off until an admin turns it on in Admin → Social watch).
+  startSocialWatch();
 }
 
 start();
